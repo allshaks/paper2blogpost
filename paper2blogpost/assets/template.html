@@ -24,6 +24,8 @@
   --accent-soft:#f3e4dc;
   --link:#1f6f6b;          /* teal for citations/links */
   --link-soft:#dbeceb;
+  --rw:#6d5bb0;            /* violet — the "rewrite for clarity" highlight (vs teal chat / terracotta define) */
+  --rw-soft:#ebe6f7;
   --shadow:0 8px 30px rgba(40,30,20,.10), 0 2px 8px rgba(40,30,20,.06);
   --maxw:720px;
   --maxw-wide:864px;       /* reading column when the TOC is collapsed (reclaims its space) */
@@ -38,6 +40,7 @@ html[data-theme="dark"]{
   --rule:#322f27;
   --accent:#e0855f; --accent-soft:#3a261d;
   --link:#5bc2bb; --link-soft:#173230;
+  --rw:#a99be0; --rw-soft:#241f36;
   --shadow:0 8px 30px rgba(0,0,0,.45), 0 2px 8px rgba(0,0,0,.4);
 }
 *{box-sizing:border-box}
@@ -399,6 +402,19 @@ body.chat-resizing{cursor:ew-resize; user-select:none}
 #chat .msg.user{align-self:flex-end; background:var(--link); color:#fff; border-bottom-right-radius:5px}
 #chat .msg.bot{align-self:flex-start; background:var(--bg-tint); color:var(--ink); border-bottom-left-radius:5px}
 #chat .msg.bot.thinking{color:var(--ink-faint); font-style:italic}
+/* markdown headings in replies — modest bold block lines, not page-sized headers */
+#chat .msg .md-h{display:block; font-weight:700; line-height:1.35; margin:8px 0 3px}
+#chat .msg .md-h:first-child{margin-top:0}
+#chat .msg .md-h1{font-size:16px}
+#chat .msg .md-h2{font-size:15px}
+#chat .msg .md-h3{font-size:14.5px}
+/* links in replies (web-search answers come back with a Sources list) */
+#chat .msg a{text-decoration:underline; text-underline-offset:2px; overflow-wrap:anywhere}
+#chat .msg.bot a{color:var(--link)}
+#chat .msg.user a{color:#fff}          /* the user bubble is teal — keep links legible on it */
+/* links inside the definition / thread-summary popups (same mdLite renderer) */
+#defpop .dp-def a, #threadpop .tp-summary a, #threadpop .tp-concl a{
+  color:var(--link); text-decoration:underline; text-underline-offset:2px}
 /* MathJax inside chat bubbles: the default display margin (1em) is too tall here, and a
    wide equation should scroll rather than overflow the bubble */
 #chat .msg mjx-container[display="true"]{margin:.7em 0 !important}
@@ -446,6 +462,30 @@ body.chat-resizing{cursor:ew-resize; user-select:none}
 .def-highlight:hover{filter:brightness(.97)}
 .def-highlight.pending{animation:defpulse 1s infinite ease-in-out}
 @keyframes defpulse{0%,100%{opacity:.5}50%{opacity:.85}}
+/* a passage with a clarity-rewrite — violet (hover shows the rewrite; click starts a chat) */
+.rw-highlight{background:var(--rw-soft); color:inherit; border-radius:3px;
+  padding:.5px 1px; cursor:pointer; box-shadow:inset 0 -2px 0 var(--rw)}
+.rw-highlight:hover{filter:brightness(.97)}
+.rw-highlight.pending{animation:defpulse 1s infinite ease-in-out}
+/* the hover "clearer version" popup */
+#rwpop{position:absolute; z-index:79; display:none; max-width:360px; max-height:52vh; overflow-y:auto;
+  overscroll-behavior:contain; background:var(--surface); color:var(--ink); border:1px solid var(--rule);
+  border-radius:12px; box-shadow:var(--shadow); padding:13px 15px;
+  font-family:var(--sans); font-size:13.5px; line-height:1.55}
+#rwpop.show{display:block}
+#rwpop .rw-head{font-weight:700; font-size:12px; letter-spacing:.04em; text-transform:uppercase;
+  color:var(--rw); margin-bottom:7px}
+#rwpop .rw-text{color:var(--ink); margin-bottom:9px}
+#rwpop .rw-text mjx-container{max-width:100%; overflow-x:auto; overflow-y:hidden}
+#rwpop .rw-text mjx-container[display="true"]{margin:.45em 0 !important}
+#rwpop .rw-foot{font-size:11.5px; color:var(--ink-faint); border-top:1px solid var(--rule); padding-top:8px}
+#rwpop .rw-loading{display:flex; align-items:center; gap:8px; color:var(--ink-soft); font-style:italic}
+#rwpop .rw-loading .rw-tx{white-space:nowrap}
+#rwpop .ph-dots{display:inline-flex; gap:3px}
+#rwpop .ph-dots i{width:5px; height:5px; border-radius:50%; background:var(--ink-faint);
+  animation:phpulse 1.05s infinite ease-in-out}
+#rwpop .ph-dots i:nth-child(2){animation-delay:.16s}
+#rwpop .ph-dots i:nth-child(3){animation-delay:.32s}
 /* the hover definition popup (document-anchored, scrolls with the page) */
 #defpop{position:absolute; z-index:79; display:none; max-width:340px; max-height:52vh; overflow-y:auto;
   overscroll-behavior:contain; background:var(--surface); color:var(--ink); border:1px solid var(--rule);
@@ -521,6 +561,7 @@ body.chat-resizing{cursor:ew-resize; user-select:none}
 <div id="xpop" role="dialog" aria-live="polite"></div>
 <div id="defpop" role="dialog" aria-live="polite"></div>
 <div id="threadpop" role="dialog" aria-live="polite"></div>
+<div id="rwpop" role="dialog" aria-live="polite"></div>
 
 <!-- Chat (revealed only when the local companion server is running) -->
 <button id="chat-launch" title="Chat about this paper">💬 Ask&nbsp;Claude</button>
@@ -783,12 +824,36 @@ function keyFormHtml(){
   </div>`;
 }
 
-// render any $…$ / $$…$$ inside a popup with the page's MathJax (may still be loading)
+// Typeset math with the page's MathJax (which may still be loading). ALL typesetting on
+// the page funnels through this ONE serialized queue: MathJax's typesetPromise must not
+// run concurrently — its metric probing is stateful, and interleaved calls can emit
+// NaN-sized (5000px-tall) SVGs; restoring a chat thread fires many typesets in one tick.
+// After each pass, any math that still came out NaN-sized is re-typeset once FROM ITS TEX
+// SOURCE with settled metrics (item.rerender() is not enough — it reuses the corrupted
+// metrics; verified empirically).
+let mjBusy = Promise.resolve();
 function mjTypeset(el){
   const MJ = window.MathJax; if (!MJ || !el) return Promise.resolve();
-  if (MJ.typesetPromise) return MJ.typesetPromise([el]).catch(()=>{});
-  if (MJ.startup && MJ.startup.promise) return MJ.startup.promise.then(()=> MJ.typesetPromise && MJ.typesetPromise([el]).catch(()=>{}));
-  return Promise.resolve();
+  const pass = () => MJ.typesetPromise ? MJ.typesetPromise([el]) : Promise.resolve();
+  const heal = () => {
+    if (!MJ.startup || !MJ.startup.document || !el.querySelectorAll) return;
+    const broken = [...el.querySelectorAll('mjx-container svg')]
+      .some(s => (s.getAttribute('viewBox')||'').includes('NaN'));
+    if (!broken) return;
+    const doc = MJ.startup.document;
+    for (const it of doc.getMathItemsWithin([el])){
+      if (it.typesetRoot && it.typesetRoot.parentNode){
+        const d = it.display ? '$$' : '$';
+        it.typesetRoot.replaceWith(document.createTextNode(d + it.math + d));
+      }
+    }
+    MJ.typesetClear([el]);
+    return pass();
+  };
+  mjBusy = mjBusy
+    .then(() => MJ.startup && MJ.startup.promise)
+    .then(pass).then(heal).catch(()=>{});
+  return mjBusy;
 }
 
 function renderPop(ref){
@@ -1045,7 +1110,9 @@ xpop.addEventListener('mouseleave', hideX);
   const bubble = document.getElementById('sel-bubble');
   const defpop = document.getElementById('defpop');
   const threadpop = document.getElementById('threadpop');
-  const defs = {};   // id -> definition record, for the hover popups
+  const rwpop = document.getElementById('rwpop');
+  const defs = {};       // id -> definition record, for the hover popups
+  const rewrites = {};   // id -> {anchor, original, rewrite}, for the rewrite hover popups
   const modelSel = document.getElementById('chat-model');
   const effortSel= document.getElementById('chat-effort');
   const netBtn = document.getElementById('chat-net');
@@ -1071,7 +1138,7 @@ xpop.addEventListener('mouseleave', hideX);
   // Light up only if the companion server answers; then restore any highlights.
   fetch('__chat/ping').then(r=>r.ok?r.json():null).then(d=>{
     if (d && d.ok){ serverUp = true; document.body.classList.add('chat-on');
-      launch.style.display='block'; loadAnchors(); loadDefinitions(); }
+      launch.style.display='block'; loadRewrites().then(loadAnchors); loadDefinitions(); }
   }).catch(()=>{});
 
   // ---- settings (model / effort / internet), remembered ----
@@ -1146,21 +1213,50 @@ xpop.addEventListener('mouseleave', hideX);
   // math only (for the user's own messages — render their LaTeX, but don't apply markdown
   // to text they typed literally)
   function mdMath(s){ const math=[]; return restoreMath(protectMath(esc(s), math), math); }
+  // Links — markdown [text](url) and bare URLs. Each finished anchor is stashed like math,
+  // so the emphasis passes can't mangle a href and the bare-URL pass can't double-link one
+  // that's already inside an anchor. ONLY http(s)/mailto are linkified — never
+  // javascript:/data:. That matters: with the web toggle on, the bot reads pages it found,
+  // so a hostile page must not be able to smuggle a scripted link into the chat.
+  function protectLinks(s, links){
+    const stash = html => { links.push(html); return '@@L'+(links.length-1)+'@@'; };
+    // esc() escapes & < > but NOT quotes, so quote-escape the href too — otherwise a url
+    // like https://x/"onmouseover="… would break out of the attribute.
+    const a = (href, text) =>
+      stash(`<a href="${href.replace(/"/g,'&quot;')}" target="_blank" rel="noopener noreferrer">${text}</a>`);
+    // [text](url) — tolerate one level of nested parens (Wikipedia-style urls). Quotes and
+    // angle brackets are excluded from the url charset outright.
+    s=s.replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:)(?:[^\s()"'<>]|\([^\s()"'<>]*\))+)\)/g,
+                (_, text, href) => a(href, text));
+    // bare urls, keeping trailing sentence punctuation out of the href
+    s=s.replace(/(^|[\s(])(https?:\/\/[^\s<>"']+)/g, (_, pre, url) => {
+      const m = url.match(/^(.*?)([.,;:!?)\]]*)$/);
+      return pre + a(m[1], m[1]) + m[2];
+    });
+    return s;
+  }
+  const restoreLinks=(s, links)=>s.replace(/@@L(\d+)@@/g,(_,i)=>links[+i]);
   function mdLite(s){
-    const math=[]; let t=protectMath(esc(s), math);
+    const math=[], links=[];
+    // markdown headings (# … ######) at line start → modest bold block lines. This pass
+    // must run BEFORE protectMath: the display-math stash swallows the newlines hugging
+    // $$…$$, which would glue a following "## heading" onto the previous line and hide it
+    // from this line-anchored regex. It eats the leading newline (the block supplies its
+    // own line break under white-space:pre-wrap) and one trailing newline, so spacing
+    // doesn't double.
+    let t=esc(s).replace(/(?:^|\n)[ \t]*(#{1,6})[ \t]+([^\n]*)\n?/g,
+      (_,h,txt)=>'<span class="md-h md-h'+Math.min(h.length,3)+'">'+txt+'</span>');
+    t=protectLinks(protectMath(t, math), links);
     t=t.replace(/`([^`]+)`/g,'<code>$1</code>');
     t=t.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
     t=t.replace(/(^|[^*])\*([^*\n]+)\*/g,'$1<em>$2</em>');
-    return restoreMath(t, math);
+    return restoreMath(restoreLinks(t, links), math);
   }
-  // Typeset the math in a freshly-rendered message using the page's MathJax (which may
-  // still be loading — wait on its startup promise if so).
-  function typesetMath(el){
-    const MJ=window.MathJax; if(!MJ||!el) return Promise.resolve();
-    if(MJ.typesetPromise) return MJ.typesetPromise([el]).catch(()=>{});
-    if(MJ.startup&&MJ.startup.promise) return MJ.startup.promise.then(()=>MJ.typesetPromise&&MJ.typesetPromise([el]).catch(()=>{}));
-    return Promise.resolve();
-  }
+  // Typeset the math in a freshly-rendered message. Delegates to the page-wide mjTypeset
+  // queue (top-level block): every typeset on the page is serialized through it, and any
+  // NaN-sized result is self-healed there. Restoring a thread fires one call per message —
+  // exactly the concurrent burst the queue exists for.
+  function typesetMath(el){ return mjTypeset(el); }
   function newId(){ return 't'+Math.random().toString(36).slice(2,9)+Date.now().toString(36); }
   function clearMsgs(empty){ msgs.innerHTML = empty
     ? '<div class="empty">Ask me anything about the paper, or select any passage to ask about it or have it rewritten.</div>' : ''; }
@@ -1276,6 +1372,16 @@ xpop.addEventListener('mouseleave', hideX);
       if(el){ cls.split(' ').forEach(c=>c&&el.classList.add(c)); Object.assign(el.dataset, data||{}); } return; }
     const range=rangeForAnchor(a); if(range) wrapRange(range, cls, data);
   }
+  // An existing highlight mark (matching `sel`) already wrapping this anchor's passage — so a
+  // chat started on a rewritten passage can reuse the rewrite mark instead of drawing a second,
+  // overlapping highlight over the same text.
+  function markForAnchor(a, sel){
+    if(!a) return null;
+    const range=rangeForAnchor(a); if(!range) return null;
+    let el=range.startContainer; el=el.nodeType===1?el:el.parentElement;
+    const m=el&&el.closest&&el.closest(sel);
+    return (m && m.textContent.trim()===String(a.quote||'').trim()) ? m : null;
+  }
   function flashEl(el){ el.classList.remove('xref-flash'); void el.offsetWidth;
     el.classList.add('xref-flash'); setTimeout(()=>el.classList.remove('xref-flash'), 1700); }
   // Scroll the article to the passage this chat is about and flash it. Uses the persistent
@@ -1284,8 +1390,8 @@ xpop.addEventListener('mouseleave', hideX);
     if(!anchor) return;
     if(anchor.eqId){ const el=document.getElementById(anchor.eqId);
       if(el){ el.scrollIntoView({behavior:'smooth', block:'center'}); flashEl(el); } return; }
-    let m=document.querySelector('.q-highlight[data-thread="'+tid+'"]');
-    if(!m){ applyAnchor(anchor, 'q-highlight', {thread: tid}); m=document.querySelector('.q-highlight[data-thread="'+tid+'"]'); }
+    let m=document.querySelector('[data-thread="'+tid+'"]');   // q-highlight OR a rewrite mark that owns this thread
+    if(!m){ applyAnchor(anchor, 'q-highlight', {thread: tid}); m=document.querySelector('[data-thread="'+tid+'"]'); }
     if(m){ m.scrollIntoView({behavior:'smooth', block:'center'}); flashEl(m); }
   }
   // The backlink bar at the top of the chat (shown only when the thread has a passage).
@@ -1304,14 +1410,24 @@ xpop.addEventListener('mouseleave', hideX);
     anchorBar.classList.add('show');
   }
   function hideAnchorBar(){ anchorBar.classList.remove('show'); anchorBar.onclick=null; anchorBar.innerHTML=''; }
+  // (runs AFTER loadRewrites, so a passage that was rewritten AND chatted shows one mark:
+  //  the rewrite highlight simply gains the thread id, instead of a 2nd overlapping highlight.)
   async function loadAnchors(){
     try{ const l=await fetch('__chat/threads').then(r=>r.json());
-      l.forEach(t=>{ if(t.anchor && t.anchor.sectionId) applyAnchor(t.anchor, 'q-highlight', {thread: t.id}); }); }catch{}
+      l.forEach(t=>{ if(!(t.anchor && t.anchor.sectionId)) return;
+        const rw=markForAnchor(t.anchor, '.rw-highlight');
+        if(rw){ rw.dataset.thread=t.id; return; }
+        applyAnchor(t.anchor, 'q-highlight', {thread: t.id}); }); }catch{}
   }
   // Re-apply saved definition highlights on load + cache their records for hover.
   async function loadDefinitions(){
     try{ const l=await fetch('__chat/definitions').then(r=>r.json());
       l.forEach(rec=>{ if(rec.anchor && rec.anchor.sectionId){ defs[rec.id]=rec; applyAnchor(rec.anchor, 'def-highlight', {def: rec.id}); } }); }catch{}
+  }
+  // Re-apply saved rewrite highlights on load + cache their records for hover.
+  async function loadRewrites(){
+    try{ const l=await fetch('__chat/rewrites').then(r=>r.json());
+      l.forEach(rec=>{ if(rec.anchor && rec.anchor.sectionId){ rewrites[rec.id]=rec; applyAnchor(rec.anchor, 'rw-highlight', {rw: rec.id}); } }); }catch{}
   }
   // The paragraph a selection sits in — sent as local context so Define knows where the term is used.
   function paragraphContext(range){
@@ -1446,6 +1562,83 @@ xpop.addEventListener('mouseleave', hideX);
       renderDefPopup(result, document.querySelector('.def-highlight[data-def="'+result.id+'"]'));
     }catch(err){ unwrapDef(pend); hideDefPopup(); }
   }
+
+  // ---- Rewrite for clarity: like Define, but the highlight's CLICK starts a chat (no chat
+  //      opens on rewrite; hover shows the clearer version, click opens a new conversation) ----
+  function showRwLoading(mark){
+    rwpop.innerHTML='<div class="rw-loading"><span class="rw-ic">✍️</span><span class="rw-tx">Rewriting…</span>'
+      +'<span class="ph-dots"><i></i><i></i><i></i></span></div>';
+    placePop(rwpop, mark);
+  }
+  function setRwPhase(label, icon){ const l=rwpop.querySelector('.rw-loading'); if(!l) return;
+    if(label){ l.querySelector('.rw-ic').textContent=icon||'✍️'; l.querySelector('.rw-tx').textContent=label; } }
+  function renderRwPopup(rec, mark){
+    if(!rec) return;
+    rwpop.innerHTML='<div class="rw-head">✍️ Clearer version</div>'
+      +'<div class="rw-text">'+mdLite(rec.rewrite||'')+'</div>'
+      +'<div class="rw-foot">Click the highlight to start a chat about this passage.</div>';
+    placePop(rwpop, mark);
+    typesetMath(rwpop).then(()=>{ if(rwpop.classList.contains('show')) placePop(rwpop, mark); });
+  }
+  function hideRwPopup(){ rwpop.classList.remove('show'); }
+  function unwrapRw(id){
+    document.querySelectorAll('.rw-highlight[data-rw="'+id+'"]').forEach(m=>{
+      if(m.tagName!=='MARK'){ m.classList.remove('rw-highlight','pending'); delete m.dataset.rw; return; }
+      const p=m.parentNode; if(!p) return; while(m.firstChild) p.insertBefore(m.firstChild, m); p.removeChild(m); p.normalize&&p.normalize();
+    });
+  }
+  // select text → Rewrite: draw a pending highlight, stream the rewrite, then persist + show.
+  async function doRewrite(anchor){
+    const pend='pending-'+newId();
+    applyAnchor(anchor, 'rw-highlight pending', {rw: pend});
+    const pmark=()=>document.querySelector('.rw-highlight[data-rw="'+pend+'"]');
+    showRwLoading(pmark());
+    try{
+      const res=await fetch('__chat/rewrite', {method:'POST', headers:{'content-type':'application/json'},
+        body: JSON.stringify({anchor, quote: anchor.quote})});
+      const reader=res.body.getReader(); const dec=new TextDecoder(); let buf='', finished=false, result=null;
+      while(!finished){
+        const {value,done}=await reader.read(); if(done) break;
+        buf+=dec.decode(value,{stream:true}); let i;
+        while((i=buf.indexOf('\n\n'))>=0){
+          const line=buf.slice(0,i).split('\n').find(l=>l.startsWith('data:')); buf=buf.slice(i+2);
+          if(!line) continue; let d; try{ d=JSON.parse(line.slice(5).trim()); }catch{ continue; }
+          if('phase' in d) setRwPhase(d.phase, d.icon);
+          if(d.error) result={error:d.error};
+          if(d.rewrite) result=d.rewrite;
+          if(d.done){ finished=true; try{ reader.cancel(); }catch{} break; }
+        }
+      }
+      if(!result || result.error){ unwrapRw(pend); hideRwPopup(); return; }
+      document.querySelectorAll('.rw-highlight[data-rw="'+pend+'"]').forEach(m=>{ m.classList.remove('pending'); m.dataset.rw=result.id; });
+      result.anchor = anchor;                 // the SSE omits it; we need it for the click→chat
+      rewrites[result.id]=result;
+      renderRwPopup(result, document.querySelector('.rw-highlight[data-rw="'+result.id+'"]'));
+    }catch(err){ unwrapRw(pend); hideRwPopup(); }
+  }
+  // hover a rewrite highlight → show the clearer version
+  let rwHideT=null;
+  mainEl.addEventListener('mouseover', e=>{
+    const m=e.target.closest && e.target.closest('.rw-highlight');
+    if(m && m.dataset.rw && rewrites[m.dataset.rw]){ clearTimeout(rwHideT); renderRwPopup(rewrites[m.dataset.rw], m); }
+  });
+  mainEl.addEventListener('mouseout', e=>{
+    if(e.target.closest && e.target.closest('.rw-highlight')){ clearTimeout(rwHideT); rwHideT=setTimeout(hideRwPopup, 240); }
+  });
+  rwpop.addEventListener('mouseenter', ()=>clearTimeout(rwHideT));
+  rwpop.addEventListener('mouseleave', hideRwPopup);
+  document.addEventListener('mousedown', e=>{ if(!rwpop.contains(e.target) && !(e.target.closest&&e.target.closest('.rw-highlight'))) hideRwPopup(); });
+  // click a rewrite highlight → start a NEW chat about that passage (reopen it on later clicks)
+  document.addEventListener('click', e=>{
+    const m=e.target.closest && e.target.closest('.rw-highlight');
+    if(!m || !m.dataset.rw) return;
+    e.preventDefault(); hideRwPopup();
+    if(m.dataset.thread){ open(); setActive(m.dataset.thread); return; }   // a chat was already started here
+    const rec=rewrites[m.dataset.rw]; if(!rec) return;
+    const tid=newId(); m.dataset.thread=tid;    // tag the mark so doSend won't add a 2nd highlight + reopen later
+    open(); startThread(tid, rec.anchor); setTimeout(()=>input.focus(), 60);
+  });
+
   mainEl.addEventListener('mouseup', ()=>{
     if(!serverUp) return;
     setTimeout(()=>{
@@ -1500,13 +1693,13 @@ xpop.addEventListener('mouseleave', hideX);
       const anchor=anchorFor(selRange);
       const ctxText=paragraphContext(selRange);
       hideBubble(); window.getSelection().removeAllRanges();
-      if(b.dataset.act==='define'){ doDefine(anchor, ctxText); return; }   // its own flow — no chat thread
+      if(b.dataset.act==='define'){ doDefine(anchor, ctxText); return; }    // its own flow — no chat thread
+      if(b.dataset.act==='rewrite'){ doRewrite(anchor); return; }           // its own flow — no chat; hover shows it
+      // Ask: open a thread seeded with the passage. The highlight is NOT drawn here — doSend
+      // draws it once a message is sent, so a passage isn't marked just for opening the bubble.
       const tid=newId();
-      // NOTE: the highlight is NOT drawn here — it's drawn in doSend, once a message
-      // is actually sent, so a passage isn't marked just for opening the bubble/sidebar.
       open(); startThread(tid, anchor);
-      if(b.dataset.act==='rewrite') doSend({kind:'rewrite', anchor});  // auto-sends → highlight appears now
-      else setTimeout(()=>input.focus(), 60);                          // Ask → highlight appears when they send
+      setTimeout(()=>input.focus(), 60);
     });
   });
   // click a highlight → reopen its thread
@@ -1552,8 +1745,12 @@ xpop.addEventListener('mouseleave', hideX);
     pendingAnchor = null;
     addMsg('user', text || (kind==='rewrite' ? 'Rewrite this for clarity' : '(about the highlighted passage)'));
     // Draw the passage highlight NOW (a chat is actually being started), not on mere
-    // selection — and only once per thread.
-    if (anchor && !document.querySelector('.q-highlight[data-thread="'+cur+'"]')) applyAnchor(anchor, 'q-highlight', {thread: cur});
+    // selection — and only once per thread. If a rewrite already marks this passage, let it
+    // carry the thread instead of drawing a second, overlapping highlight.
+    if (anchor && !document.querySelector('[data-thread="'+cur+'"]')){
+      const rw = markForAnchor(anchor, '.rw-highlight');
+      if (rw) rw.dataset.thread = cur; else applyAnchor(anchor, 'q-highlight', {thread: cur});
+    }
     input.value=''; input.style.height='auto'; input.placeholder='Ask about the paper…';
     // The bot bubble is created lazily on the first token of the answer. Until then —
     // and in the gaps between tool calls — a status pill shows what the agent is doing
@@ -1609,6 +1806,10 @@ xpop.addEventListener('mouseleave', hideX);
 })();
 </script>
 <script>window.MathJax={tex:{inlineMath:[['$','$'],['\\(','\\)']],displayMath:[['$$','$$'],['\\[','\\]']]},svg:{fontCache:'global'}};</script>
-<script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+<!-- SVG output, deliberately: CHTML positions each glyph as HTML text with em-based offsets,
+     which round to device pixels PER GLYPH at fractional font sizes (the 14.5px chat bubbles)
+     — visibly wobbly baselines in \text{…}. SVG draws the whole formula as one geometric
+     vector (uniform scaling, no per-letter rounding, no webfont dependency). -->
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
 </body>
 </html>

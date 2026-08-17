@@ -82,12 +82,11 @@ command from a `systemd --user` service or a login script instead.
   list overlay covers the header, so this is the way back out). Threads live in
   `chat/threads.json`, each mapped to a resumable `claude` session.
 - **Select any passage** → a small bubble offers **Ask** (opens a thread seeded with
-  that passage so your question has context) or **Rewrite for clarity** (Claude
-  returns a clearer version of the passage). Either wraps the selection in a
-  `<mark class="q-highlight" data-thread="…">` that *stays* as a visible trace;
-  clicking it reopens that exact thread. Highlights persist via a text-offset
-  `anchor` ({quote, sectionId, start, length}) stored on the thread and re-applied
-  on load. A passage thread also shows a **backlink bar** at the top of the chat (the
+  that passage so your question has context), **Rewrite for clarity**, or **Define**.
+  **Ask** wraps the selection in a `<mark class="q-highlight" data-thread="…">` that
+  *stays* as a visible trace; clicking it reopens that exact thread. Highlights persist
+  via a text-offset `anchor` ({quote, sectionId, start, length}) stored on the thread and
+  re-applied on load. A passage thread also shows a **backlink bar** at the top of the chat (the
   quote + **Jump ↗**) that smooth-scrolls the article to the passage and flashes it —
   so you can always get from the conversation back to the spot it's about.
   **Hovering** a highlight pops a one-line informal summary of that thread (+ a "Bottom
@@ -120,6 +119,15 @@ command from a `systemd --user` service or a login script instead.
   is LaTeX-aware: formulas render with MathJax in the popup (server repairs unescaped-
   backslash JSON). Server: `POST …/__chat/define` (SSE, same phase pills as chat) +
   `GET …/__chat/definitions`.
+- **Rewrite for clarity** — like Define, this *doesn't open a chat*. It produces a
+  clearer version of the passage (fixed **Sonnet 5 / medium**, no web), marks the
+  selection in **violet** (distinct from the teal Ask highlights and terracotta Define
+  ones), and **hovering** shows the clearer version. **Clicking** the highlight starts a
+  *new* chat seeded with that passage (and reopens it on later clicks) — so nothing is
+  sent until you click. Persists per-post in `chat/rewrites.json`, re-applied on load. To
+  avoid two overlapping marks when you both rewrite *and* chat about the same passage, the
+  rewrite mark simply gains the thread id (`markForAnchor` finds it, so `doSend`/load skip
+  the second highlight). Server: `POST …/__chat/rewrite` (SSE) + `GET …/__chat/rewrites`.
 - **Click a display equation → Ask / Define it** — rendered math is an unselectable SVG,
   so instead of trying to select it, a **click** on any `<div class="equation">` opens the
   same bubble (Ask + Define; no "Rewrite" — meaningless for math). It hands Claude the

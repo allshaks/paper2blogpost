@@ -4,6 +4,66 @@ Running log of what's shipped and what's queued, so requested features don't get
 
 ## Shipped
 
+- **Math renderer: CHTML → SVG, serialized typesetting, chat headings** (2026-07-14):
+  three rendering fixes found from one report ("text inside chat LaTeX looks vertically
+  wobbly; `#` headers sometimes don't render").
+  (1) **The wobble**: the template loaded `tex-mml-chtml.js` while configuring
+  `svg:{fontCache:'global'}` — the SVG config was silently ignored and everything rendered
+  **CHTML**, which lays out each glyph as HTML text with em-based offsets that round to
+  device pixels *per glyph* at fractional font sizes (chat bubbles are 14.5px) → uneven
+  baselines in `\text{…}`. Swapped the loader to `tex-svg.js` (whole formula = one
+  geometric SVG, uniform scaling, no webfont dependency). Bonus: display math in bubbles
+  used to clip mid-formula under CHTML; under SVG it scrolls properly.
+  (2) **NaN-sized math** (found while verifying): restoring a chat thread fired one
+  unchained `typesetPromise` per message; MathJax's metric probing is stateful and the
+  concurrent burst emitted `viewBox="0 -1073 NaN NaN"` SVGs that rendered ~5,000px tall
+  (a thread's scroll height hit 142k px). All page typesetting now funnels through ONE
+  serialized queue in `mjTypeset` (chat `typesetMath` delegates to it), and any math that
+  still comes out NaN-sized is self-healed by re-typesetting from its TeX source
+  (`item.rerender()` demonstrably does NOT work — it reuses the corrupted metrics).
+  (3) **Headings**: `mdLite` had no `#` rule, so markdown headers showed literal hashes.
+  Added a heading pass (`#`–`######` → modest bold block lines, depth capped at 3 sizes) —
+  it must run BEFORE math protection, since the display-math stash swallows the newlines
+  around `$$…$$` and would glue a following heading onto the previous line (caught by the
+  node test). Verified end-to-end: article + chat both `jax="SVG"`, 0 NaN SVGs after a
+  fresh history restore (scrollHeight 142,455 → 6,279), headings render, `\text{Multinomial}`
+  sits on one even baseline, wide display math scrolls in the bubble. All 13 posts in the
+  central store re-upgraded.
+- **Rewrite = a hover annotation, not an auto-chat** (2026-07-14): "Rewrite for clarity"
+  used to open a chat and auto-send the rewrite. Now it mirrors Define: no chat opens —
+  it produces the clearer version, marks the selection in **violet** (vs teal Ask /
+  terracotta Define), and **hovering** shows it; **clicking** the highlight starts a *new*
+  chat seeded with that passage (reopens on later clicks). Nothing is sent unless you
+  click. New server endpoint `POST/GET …/__chat/rewrite[s]` + `rewrites.json` store
+  (parallel to definitions); fixed Sonnet 5 / medium, no web. A `markForAnchor` helper +
+  a broadened `[data-thread]` guard mean a passage that's both rewritten and chatted shows
+  one mark (the rewrite mark carries the thread) instead of two overlapping highlights.
+  Verified end-to-end in-browser against a live server: real rewrite call (no chat opens),
+  violet highlight + hover popup, click seeds a passage chat with zero auto-sent messages,
+  and persistence across reload.
+- **Posts menu shows the paper's authors** (2026-07-02): each landing-page card now carries
+  a muted author byline under the title. The server extracts it from the post's hero `.meta`
+  line (`authors_from_meta` in `chat-server.py`) — the citation link holds
+  `Authors, <em>Title</em>, Venue`, so authors = the text inside the first `<a>` up to the
+  title (an `<em>`/`<i>`, or a quoted title when there's no italic, as one post has), with
+  long lists collapsing to "First, Second, Third et al." Verified against all 8 real posts
+  (incl. the no-`<em>` one) and in-browser. `authoring.md`'s `meta_html` spec now documents
+  the `Authors, <em>Title</em>, Venue` ordering the byline relies on.
+- **Fix: chat showed raw markdown for links** (2026-07-02): `mdLite` rendered code, bold,
+  italic and math — but had **no link rule**, so replies showed literal `[text](url)`. Very
+  visible once the web toggle started working, since search answers come back with a
+  `Sources:` list. Added a link pass (markdown `[text](url)` **and** bare URLs, with
+  trailing sentence punctuation kept out of the href), stashed like math so the emphasis
+  passes can't mangle a href and the bare-URL pass can't double-link one. **Only
+  http(s)/mailto are linkified — never `javascript:`/`data:`** — and quotes are excluded
+  from the URL charset *and* escaped in the href, since `esc()` escapes `& < >` but not
+  quotes; with the bot now reading fetched pages, a hostile page must not be able to smuggle
+  a scripted link or break out of the attribute. Links get `target="_blank"
+  rel="noopener noreferrer"` and bubble-aware styling (teal in bot, white on the teal user
+  bubble, long URLs wrap). Verified against the real extracted `mdLite` in node (markdown
+  links, bare URLs, `javascript:`, `data:`, attribute-breakout, math/bold/italic
+  regressions) plus an in-browser styling check. Also applies to the definition and
+  thread-summary popups, which share `mdLite`.
 - **Fix: the 🌐 Web toggle never actually searched** (2026-07-02): the server passed
   `--tools "WebSearch,WebFetch"`, which only makes a tool **available** — it does *not*
   grant permission to run it. In headless `-p` there's no prompt to approve the call, so it

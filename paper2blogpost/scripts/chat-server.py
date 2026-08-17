@@ -112,6 +112,7 @@ INDEX_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
   a.post .body{{flex:1; min-width:0}}
   a.post .t{{font-family:'Iowan Old Style','Palatino Linotype',Charter,Georgia,serif;
     font-size:20px; font-weight:600; line-height:1.25; color:var(--ink)}}
+  a.post .authors{{font-size:13px; color:var(--ink-faint); margin-top:3px; line-height:1.35}}
   a.post .dek{{font-size:14.5px; color:var(--ink-soft); margin-top:4px;
     display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}}
   a.post .badge{{display:inline-block; margin-left:9px; padding:1px 8px; border-radius:20px; vertical-align:middle;
@@ -132,6 +133,26 @@ INDEX_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
   <footer>{count} · served locally from <code>{root}</code> · built with the <b>paper2blogpost</b> skill</footer>
 </div>
 </body></html>"""
+
+
+def authors_from_meta(meta_html):
+    """Pull the author list out of a post's hero meta line, for the menu byline. The
+    citation link holds "Authors, <em>Title</em>, Venue", so the authors are the text inside
+    the first <a> up to the title — an <em>/<i>, or (when there's no italic) a quoted title.
+    Long lists collapse to "First, Second, Third et al." Returns None if nothing usable."""
+    if not meta_html:
+        return None
+    a = re.search(r'<a\b[^>]*>(.*?)</a>', meta_html, re.S | re.I)
+    inner = a.group(1) if a else meta_html
+    head = re.split(r'<(?:em|i)\b', inner, 1)[0]
+    if head == inner:                                    # no italic title — cut at an opening quote
+        head = re.split(r'[“‘"]', inner, 1)[0]
+    txt = html.unescape(re.sub(r'<[^>]+>', '', head))    # strip tags/links, decode entities
+    txt = re.sub(r'\s+', ' ', txt).strip().rstrip(' ,;·—–-').strip()
+    if not txt:
+        return None
+    names = [n.strip() for n in re.split(r'\s*(?:,|;|&|·| and )\s*', txt) if n.strip()]
+    return ', '.join(names[:3]) + ' et al.' if len(names) > 3 else txt
 
 
 class Ctx:
@@ -156,9 +177,11 @@ class Ctx:
             banner + GUIDE.format(paper=paper_text or "(no paper text was provided)"))
         self.threads_path = self.chatdir / "threads.json"
         self.defs_path = self.chatdir / "definitions.json"
+        self.rewrites_path = self.chatdir / "rewrites.json"
         self.lock = threading.Lock()
         self.threads = self._load(self.threads_path)
         self.definitions = self._load(self.defs_path)   # id -> {anchor, term, definition, source, …}
+        self.rewrites = self._load(self.rewrites_path)  # id -> {anchor, original, rewrite}
 
     @staticmethod
     def _load(path):
@@ -229,6 +252,18 @@ class Ctx:
             rec = {"id": did, "anchor": anchor, "created": time.time(), **data}
             self.definitions[did] = rec
             self.defs_path.write_text(json.dumps(self.definitions, indent=2))
+            return rec
+
+    # ---- rewrites (select-text → Rewrite for clarity) ----
+    def rewrite_list(self):
+        with self.lock:
+            return list(self.rewrites.values())
+
+    def save_rewrite(self, rid, anchor, data):
+        with self.lock:
+            rec = {"id": rid, "anchor": anchor, "created": time.time(), **data}
+            self.rewrites[rid] = rec
+            self.rewrites_path.write_text(json.dumps(self.rewrites, indent=2))
             return rec
 
     def save_turn(self, tid, session_id, anchor, kind, user_msg, assistant_msg, settings=None):
@@ -408,6 +443,21 @@ Respond with ONLY a single JSON object and nothing else:
 "reference": {{"num": N_or_null, "title": "...", "url": "..."}} (only when source=reference)}}"""
 
 
+# ---- Rewrite (select-text → Rewrite for clarity): returns just the rewritten passage ----
+REWRITE_MODEL = "claude-sonnet-5"
+REWRITE_EFFORT = "medium"
+REWRITE_PROMPT = """Rewrite the following passage from a friendly, colloquial blog-style \
+retelling of a scientific paper to be as CLEAR and easy to read as possible, while \
+preserving its EXACT meaning and every bit of technical content — all numbers, claims, \
+caveats, and notation. Don't add new information or drop any. Keep it about the same length \
+or a touch shorter. Preserve any math as LaTeX ($...$ inline, $$...$$ displayed).
+
+Return ONLY the rewritten passage — no preamble, no explanation, and no surrounding quotes.
+
+PASSAGE:
+{passage}"""
+
+
 def _parse_define(text, term):
     """Pull the JSON object out of the model's reply, defensively. LaTeX in the
     definition often reaches us with unescaped backslashes (invalid JSON), so if the
@@ -529,6 +579,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(ctx.get_thread(endpoint.split("/", 1)[1]) or {})
             if endpoint == "definitions":
                 return self._json(ctx.define_list())
+            if endpoint == "rewrites":
+                return self._json(ctx.rewrite_list())
             if endpoint.startswith("summary/"):
                 return self._json(ctx.summarize_thread(endpoint.split("/", 1)[1]))
             return self._json({"error": "not found"}, 404)
@@ -540,11 +592,13 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         post_dir, endpoint = self._chat_route()
-        if endpoint in ("send", "define"):
+        if endpoint in ("send", "define", "rewrite"):
             if post_dir is None:
                 return self._json({"error": "unknown post"}, 404)
             ctx = get_ctx(post_dir)
-            return self._chat(ctx) if endpoint == "send" else self._define(ctx)
+            if endpoint == "send":
+                return self._chat(ctx)
+            return self._define(ctx) if endpoint == "define" else self._rewrite(ctx)
         self.send_error(404)
 
     # ---- landing page: list every post under the root ----
@@ -554,15 +608,17 @@ class Handler(SimpleHTTPRequestHandler):
         for child in sorted(root.iterdir(), key=lambda c: c.name.lower()):
             idx = child / "index.html"
             if child.is_dir() and idx.exists():
-                title, dek, concise = self._meta_of(idx)
-                posts.append((child.name, title or child.name, dek, concise))
+                title, dek, concise, authors = self._meta_of(idx)
+                posts.append((child.name, title or child.name, dek, concise, authors))
         cards = []
-        for name, title, dek, concise in posts:
+        for name, title, dek, concise, authors in posts:
             badge = '<span class="badge">Summary</span>' if concise else ''
+            authors_html = f'<div class="authors">{html.escape(authors)}</div>' if authors else ''
             dek_html = f'<div class="dek">{html.escape(dek)}</div>' if dek else ''
             cards.append(
                 f'<a class="post" href="/{html.escape(name)}/">'
-                f'<div class="body"><div class="t">{html.escape(title)}{badge}</div>{dek_html}</div>'
+                f'<div class="body"><div class="t">{html.escape(title)}{badge}</div>'
+                f'{authors_html}{dek_html}</div>'
                 f'<span class="go">&rarr;</span></a>'
             )
         rows = "\n".join(cards) or ('<div class="empty">No posts here yet — build one with the '
@@ -577,19 +633,21 @@ class Handler(SimpleHTTPRequestHandler):
 
     @staticmethod
     def _meta_of(index_path):
-        """(title, dek, is_concise) for a post's index.html — for the landing-page cards.
-        Reads a bounded prefix: the <title> is near the top and the hero (.dek) sits just
-        after the inlined CSS, so ~60 KB comfortably covers both even for a big post."""
+        """(title, dek, is_concise, authors) for a post's index.html — for the landing-page
+        cards. Reads a bounded prefix: <title> is near the top and the hero (.dek/.meta) sits
+        just after the inlined CSS, so ~60 KB comfortably covers them even for a big post."""
         try:
             txt = index_path.read_text(errors="ignore")[:60000]
         except Exception:
-            return (None, None, False)
+            return (None, None, False, None)
         def clean(m):
             return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", m.group(1))).strip() if m else None
         title = clean(re.search(r"<title>(.*?)</title>", txt, re.I | re.S))
         dek = clean(re.search(r'<p[^>]*class="dek"[^>]*>(.*?)</p>', txt, re.I | re.S))
         concise = bool(re.search(r'<body[^>]*\bclass="[^"]*\bconcise\b', txt, re.I))
-        return (title, dek, concise)
+        meta = re.search(r'<div[^>]*class="meta"[^>]*>(.*?)</div>\s*</header>', txt, re.I | re.S)
+        authors = authors_from_meta(meta.group(1)) if meta else None
+        return (title, dek, concise, authors)
 
     def _chat(self, ctx):
         try:
@@ -724,6 +782,26 @@ class Handler(SimpleHTTPRequestHandler):
         did = uuid.uuid4().hex
         ctx.save_definition(did, anchor, obj)
         self._sse({"define": {"id": did, **obj}, "done": True})
+
+    def _rewrite(self, ctx):
+        """Select-text → Rewrite for clarity. Produce a clearer version of the passage and
+        persist it — the front-end shows it on hover of the highlight (no chat is opened)."""
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            data = json.loads(self.rfile.read(length) or b"{}")
+        except Exception:
+            return self._json({"error": "bad request"}, 400)
+        anchor = data.get("anchor") or {}
+        passage = (data.get("quote") or anchor.get("quote") or "").strip()
+        if not passage:
+            return self._json({"error": "no passage"}, 400)
+        self._sse_open()
+        msg = REWRITE_PROMPT.format(passage=passage)
+        text, _ = self._run(ctx, msg, None, REWRITE_MODEL, REWRITE_EFFORT, False, stream_text=False)
+        rewrite = text.strip().strip('"').strip()      # models sometimes wrap the passage in quotes
+        rid = uuid.uuid4().hex
+        ctx.save_rewrite(rid, anchor, {"original": passage, "rewrite": rewrite})
+        self._sse({"rewrite": {"id": rid, "original": passage, "rewrite": rewrite}, "done": True})
 
 
 # ---------------------------------------------------------------------------

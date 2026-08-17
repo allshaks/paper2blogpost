@@ -279,12 +279,15 @@ genuinely quotable takeaway. Too many callouts and they stop meaning anything.
   "title": "Plain title for the browser tab",
   "hero_title": "The friendly headline readers see",
   "dek": "One inviting sentence that says what the paper found, in human terms.",
-  "meta_html": "Original: <a href='https://arxiv.org/abs/...'>Authors, *Title*, Venue Year</a>"
+  "meta_html": "Original: <a href='https://arxiv.org/abs/...'>Authors, <em>Title</em>, Venue Year</a>"
 }
 ```
 
 `hero_title` may be a friendlier rephrasing of the paper's title; `meta_html`
 must credit the original authors and link to the source so attribution is clear.
+Keep the shape **`Authors, <em>Title</em>, Venue`** (authors first, the title in `<em>`):
+the posts-menu landing page reads the byline off this line — it takes the author list as
+the text before the `<em>` title — so this ordering makes the authors show up on the card.
 
 ## References list + popup data
 
