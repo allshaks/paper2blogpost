@@ -4,6 +4,18 @@ Running log of what's shipped and what's queued, so requested features don't get
 
 ## Shipped
 
+- **Markdown tables in chat replies** (2026-07-15): `mdLite` had no table rule, so GFM
+  tables showed as literal pipes. New `mdTables` pass: header line + delimiter line
+  (`|---|:--:|--:|`) + body lines → `<table class="md-table">` in a sideways-scrolling
+  wrapper (bubbles are narrow); leading/trailing pipes optional, `\|` is a literal pipe,
+  `:--`/`:-:`/`--:` set alignment. Runs AFTER math/link protection so a `$|x|$` in a cell
+  or a `|` in a URL can't be mistaken for a column; emitted with no whitespace between
+  tags (the bubble is `white-space:pre-wrap`) and swallows the newlines hugging the block,
+  like display math. Cell contents still get bold/code/links/MathJax. Verified with the
+  real extracted function in node (alignment, no-outer-pipes, pipe-in-math, escaped pipe,
+  lone "a | b" line NOT a table, back-to-back tables, link in cell) and in-browser (renders
+  in a bubble, math typesets inside cells, 5-column table scrolls sideways). Template-only;
+  all 13 store posts re-upgraded.
 - **Math renderer: CHTML → SVG, serialized typesetting, chat headings** (2026-07-14):
   three rendering fixes found from one report ("text inside chat LaTeX looks vertically
   wobbly; `#` headers sometimes don't render").

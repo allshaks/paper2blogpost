@@ -408,6 +408,13 @@ body.chat-resizing{cursor:ew-resize; user-select:none}
 #chat .msg .md-h1{font-size:16px}
 #chat .msg .md-h2{font-size:15px}
 #chat .msg .md-h3{font-size:14.5px}
+/* markdown tables in replies (and popups) — compact; wide ones scroll sideways in the bubble */
+.md-tw{overflow-x:auto; max-width:100%; margin:8px 0}
+.md-table{border-collapse:collapse; font-size:13px; line-height:1.4; white-space:normal}
+.md-table th, .md-table td{border:1px solid var(--rule); padding:4px 8px; text-align:left; vertical-align:top}
+.md-table th{font-weight:700; background:var(--surface)}
+.md-table .c{text-align:center}
+.md-table .r{text-align:right}
 /* links in replies (web-search answers come back with a Sources list) */
 #chat .msg a{text-decoration:underline; text-underline-offset:2px; overflow-wrap:anywhere}
 #chat .msg.bot a{color:var(--link)}
@@ -1247,10 +1254,42 @@ xpop.addEventListener('mouseleave', hideX);
     let t=esc(s).replace(/(?:^|\n)[ \t]*(#{1,6})[ \t]+([^\n]*)\n?/g,
       (_,h,txt)=>'<span class="md-h md-h'+Math.min(h.length,3)+'">'+txt+'</span>');
     t=protectLinks(protectMath(t, math), links);
+    t=mdTables(t);   // AFTER protection: pipes inside $|x|$ or a URL are placeholders by now
     t=t.replace(/`([^`]+)`/g,'<code>$1</code>');
     t=t.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
     t=t.replace(/(^|[^*])\*([^*\n]+)\*/g,'$1<em>$2</em>');
     return restoreMath(restoreLinks(t, links), math);
+  }
+  // GFM tables: a header line with pipes, a delimiter line (|---|:--:|--:|), then body
+  // lines. Leading/trailing pipes optional; `\|` is a literal pipe; :-- / :-: / --: set
+  // alignment. Emitted with no whitespace between tags (the bubble is white-space:pre-wrap)
+  // and the newlines hugging the block are swallowed, like display math, so it doesn't
+  // leave blank lines around itself.
+  function mdTables(t){
+    const DELIM=/^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+    const cells=line=>{
+      let s=line.replace(/\\\|/g,'@@PIPE@@').trim();
+      if(s.startsWith('|')) s=s.slice(1);
+      if(s.endsWith('|')) s=s.slice(0,-1);
+      return s.split('|').map(c=>c.trim().replace(/@@PIPE@@/g,'|'));
+    };
+    const lines=t.split('\n'), out=[];
+    for(let i=0;i<lines.length;i++){
+      const L=lines[i], N=lines[i+1];
+      if(L.includes('|') && !DELIM.test(L) && N!==undefined && DELIM.test(N)){
+        const aligns=cells(N).map(d=>{ const l=d.startsWith(':'), r=d.endsWith(':'); return l&&r?'c':r?'r':l?'l':''; });
+        const cls=k=>aligns[k]?' class="'+aligns[k]+'"':'';
+        const head=cells(L), rows=[]; let j=i+2;
+        while(j<lines.length && lines[j].includes('|') && lines[j].trim()!==''){ rows.push(cells(lines[j])); j++; }
+        let html='<div class="md-tw"><table class="md-table"><thead><tr>'
+          +head.map((c,k)=>'<th'+cls(k)+'>'+c+'</th>').join('')+'</tr></thead>';
+        if(rows.length) html+='<tbody>'+rows.map(r=>'<tr>'+r.map((c,k)=>'<td'+cls(k)+'>'+c+'</td>').join('')+'</tr>').join('')+'</tbody>';
+        out.push(html+'</table></div>');
+        i=j-1; continue;
+      }
+      out.push(L);
+    }
+    return out.join('\n').replace(/\n*(<div class="md-tw">[\s\S]*?<\/table><\/div>)\n*/g,'$1');
   }
   // Typeset the math in a freshly-rendered message. Delegates to the page-wide mjTypeset
   // queue (top-level block): every typeset on the page is serialized through it, and any
