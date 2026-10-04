@@ -227,7 +227,7 @@ class Ctx:
             f"{'Reader' if m['role'] == 'user' else 'Assistant'}: {m['text']}" for m in msgs)[:6000]
         full = []
         for ev in self.run_claude(SUMMARY_PROMPT + "\n\nCHAT:\n" + transcript, None,
-                                  model="claude-haiku-4-5", effort=None, internet=False):
+                                  model="haiku", effort=None, internet=False):
             if ev.get("type") == "stream_event":
                 e = ev.get("event", {})
                 if e.get("type") == "content_block_delta" and e.get("delta", {}).get("type") == "text_delta":
@@ -324,7 +324,9 @@ class Ctx:
             cmd += ["--effort", effort]
         if session_id:
             cmd += ["--resume", session_id]
-        proc = subprocess.Popen(cmd, cwd=str(self.chatdir),
+        # stdin=DEVNULL: the prompt is an argument, and newer CLIs wait ~3s for piped input
+        # whenever stdin is an open non-TTY (e.g. the server started from a script or IDE).
+        proc = subprocess.Popen(cmd, cwd=str(self.chatdir), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, bufsize=1)
         try:
@@ -407,7 +409,10 @@ def _tool_detail(name, inp):
 
 
 # ---- Define (select-text → Define): a 3-tier lookup returning a small JSON object ----
-DEFINE_MODEL = "claude-sonnet-5"
+# Models are the CLI's aliases, same as the chat picker: they resolve to the newest model the
+# installed `claude` knows, so `claude update` keeps every feature current. A pinned id (this
+# was "claude-sonnet-5") silently goes stale — and a CLI older than a model can't run it at all.
+DEFINE_MODEL = "sonnet"
 DEFINE_EFFORT = "medium"
 
 DEFINE_PROMPT = """The reader selected the term "{term}" in this paper and wants it defined. \
@@ -444,7 +449,7 @@ Respond with ONLY a single JSON object and nothing else:
 
 
 # ---- Rewrite (select-text → Rewrite for clarity): returns just the rewritten passage ----
-REWRITE_MODEL = "claude-sonnet-5"
+REWRITE_MODEL = "sonnet"
 REWRITE_EFFORT = "medium"
 REWRITE_PROMPT = """Rewrite the following passage from a friendly, colloquial blog-style \
 retelling of a scientific paper to be as CLEAR and easy to read as possible, while \
@@ -776,7 +781,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self._sse({"define": {"id": did, **obj}, "done": True})
 
         msg = DEFINE_PROMPT.format(term=term, context=context or "(none provided)")
-        # Sonnet 5 / medium, internet ON — tier 2 may need to follow a reference on the web.
+        # Sonnet / medium, internet ON — tier 2 may need to follow a reference on the web.
         text, _ = self._run(ctx, msg, None, DEFINE_MODEL, DEFINE_EFFORT, True, stream_text=False)
         obj = _parse_define(text, term)
         did = uuid.uuid4().hex
@@ -895,7 +900,8 @@ def main():
                          "(default: ~/.paper2blogpost/posts, the central store the skill builds into)")
     ap.add_argument("--port", type=int, default=8877)
     ap.add_argument("--model", help="claude model for the chat (default: your CLI default; "
-                                     "e.g. claude-haiku-4-5 / claude-sonnet-4-6 for snappier replies)")
+                                     "e.g. haiku for snappier replies — aliases like haiku / "
+                                     "sonnet / opus track the newest model your CLI knows)")
     ap.add_argument("--install", action="store_true",
                     help="install a macOS LaunchAgent so the server auto-starts at login, then exit")
     ap.add_argument("--uninstall", action="store_true", help="remove the LaunchAgent, then exit")

@@ -4,6 +4,21 @@ Running log of what's shipped and what's queued, so requested features don't get
 
 ## Shipped
 
+- **Chat models track the CLI → Sonnet/Opus 5.5** (2026-10-04): audit of "are the chat's
+  models up to date?". The picker sends aliases (`haiku`/`sonnet`/`opus`), which resolve
+  *inside the `claude` binary the server spawns*. That was CLI 2.1.268, whose aliases still
+  meant the previous generation (`sonnet`→`claude-sonnet-5`, `opus`→`claude-opus-5`).
+  Pinning the new ids was no way around it: `claude-opus-5-5` returned API 400 ("2.1.280 or
+  newer is required"). After `claude update` (→ 2.1.289) every alias is current. Define and
+  Rewrite were also hard-pinned to `claude-sonnet-5` (and the hover summary to
+  `claude-haiku-4-5`); all three now use the aliases, so one `claude update` keeps every
+  feature current. The spawned CLI also gets `stdin=DEVNULL` (newer CLIs otherwise wait ~3s
+  for piped input when stdin is an open non-TTY). Reference popups (reader's own key,
+  `claude-haiku-4-5` + `web_search_20250305`) were already current. Verified from the
+  `model` field of each run's own session transcript, through a scratch server: rewrite and
+  define → `claude-sonnet-5-5`, picker opus → `claude-opus-5-5`, summary →
+  `claude-haiku-4-5-20251001`; every picker effort (low…max) runs on Sonnet/Opus 5.5.
+  Server-only (`--install`, done); no post upgrade needed.
 - **Markdown tables in chat replies** (2026-07-15): `mdLite` had no table rule, so GFM
   tables showed as literal pipes. New `mdTables` pass: header line + delimiter line
   (`|---|:--:|--:|`) + body lines → `<table class="md-table">` in a sideways-scrolling

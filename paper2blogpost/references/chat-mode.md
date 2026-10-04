@@ -49,7 +49,7 @@ won't be grounded.
 the server up, so afterwards every post just works with nothing to launch:
 
 ```bash
-python scripts/chat-server.py --install [--dir ~/.paper2blogpost/posts] [--model claude-haiku-4-5]
+python scripts/chat-server.py --install [--dir ~/.paper2blogpost/posts] [--model haiku]
 # auto-starts now and at every login; open http://127.0.0.1:8877/ and pick a post.
 # remove later with:  python scripts/chat-server.py --uninstall
 ```
@@ -70,6 +70,11 @@ command from a `systemd --user` service or a login script instead.
 - **Model + effort pickers** in the header (Haiku / Sonnet / Opus; low…max). Sent
   per message; effort is dropped automatically for Haiku (which rejects it). The
   default is **Sonnet** / medium (the last-used choice is remembered in localStorage).
+  The picker sends the CLI's **aliases** (`haiku` / `sonnet` / `opus`), and so do Define,
+  Rewrite, and the hover summaries. Each resolves to the newest model *the installed
+  `claude` CLI* knows, so **keep the CLI updated** (`claude update`; no server restart
+  needed, since every request spawns a fresh `claude`). An old CLI silently serves the
+  previous generation, and can't run models newer than itself at all (API 400).
 - **🌐 Web toggle** — off runs a pure grounded chat (`--tools ""`, fast); on gives
   Claude `WebSearch`/`WebFetch` so it can look things up. Remembered in localStorage.
   **Both flags are required**: `--tools` only makes a tool *available*, while
@@ -105,7 +110,7 @@ command from a `systemd --user` service or a login script instead.
   `overscroll-behavior:contain`, so scrolling the chat to its top/bottom never
   spills over into scrolling the article underneath.
 - **Define** — the select-text bubble also offers **Define**. It runs a fixed
-  **Sonnet 5 / medium** lookup (internet on) with a strict 3-tier strategy: (1) find a
+  **Sonnet / medium** lookup (internet on) with a strict 3-tier strategy: (1) find a
   definition *in the paper* (returns a `paper_quote` to locate it); (2) else follow a
   nearby **citation** and define from that reference on the web (returns its URL / `[N]`);
   (3) else define *from memory*. The selection gets its own **terracotta** highlight
@@ -120,7 +125,7 @@ command from a `systemd --user` service or a login script instead.
   backslash JSON). Server: `POST …/__chat/define` (SSE, same phase pills as chat) +
   `GET …/__chat/definitions`.
 - **Rewrite for clarity** — like Define, this *doesn't open a chat*. It produces a
-  clearer version of the passage (fixed **Sonnet 5 / medium**, no web), marks the
+  clearer version of the passage (fixed **Sonnet / medium**, no web), marks the
   selection in **violet** (distinct from the teal Ask highlights and terracotta Define
   ones), and **hovering** shows the clearer version. **Clicking** the highlight starts a
   *new* chat seeded with that passage (and reopens it on later clicks) — so nothing is
