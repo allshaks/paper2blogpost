@@ -4,6 +4,52 @@ Running log of what's shipped and what's queued, so requested features don't get
 
 ## Shipped
 
+- **Picker shows the CLI's current models; Haiku 5.5 / Fable 5.2** (2026-11-18): the
+  picker was hard-coded to "Haiku / Sonnet / Opus" with no versions. The server now asks
+  the installed CLI what each alias means: it spawns `claude -p --model <alias>`, reads the
+  stream-json `init` event (it names the resolved model before any API request), and kills
+  it, taking ~0.5 s and zero tokens. `GET …/__chat/models` serves the list, cached for an hour so
+  a `claude update` shows up without a restart, and warmed at startup. The picker labels
+  options from it ("Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5", exact id on hover)
+  but still sends aliases, so remembered choices survive updates; Fable is new to the
+  picker. On CLI 2.1.325 the aliases had moved on: `haiku` → `claude-haiku-5-5`, `fable` →
+  `claude-fable-5-2`. Haiku 5.5 accepts effort (tested low/high), so the blanket
+  "drop effort for haiku" rule became `rejects_effort()`, which goes by the resolved id
+  (only Haiku 4.5 and older). Reference popups (reader's key, direct API) moved from
+  `claude-haiku-4-5` to `claude-haiku-5-5` (~10× cheaper), with `thinking: disabled`
+  because Haiku 5.5 thinks by default and thinking eats the small `max_tokens`; they stay
+  on `web_search_20250305` (Haiku isn't on the `_20260209` list). That popup request is
+  untested against the live API (no API key here). Server reinstalled; all 29 posts
+  upgraded; picker verified live.
+- **Phone copies (read-only) in iCloud Drive** (2026-10-08): `scripts/export_phone.py`
+  writes one self-contained, JavaScript-free HTML file per post into
+  `iCloud Drive/paper2blogpost/`, for the iPhone Files app (whose HTML preview most
+  likely doesn't run scripts). Math is pre-rendered to SVG by MathJax 3 under Node
+  (`phone_render.js`, same delimiters as the page), parsed with **jsdom**, since MathJax's
+  lite parser crashed on a post with a stray closing tag that browsers forgive. Figures are
+  inlined as data URIs, scripts are stripped, the scroll-reveal sections are forced
+  visible, the JS-only UI is hidden, and the reference-list URLs are linkified statically.
+  Inline formulas wider than 30ex get their own sideways-scrolling box. A ~470px inline
+  formula made one post 527px wide on a 375px screen; that bug is in the live template too,
+  but the export fixes it there. Brave's headless mode hung even on a trivial page, so the
+  export doesn't use a browser. Verified at 375px: all 23 posts exactly screen-width, 0
+  broken figures, 0 MathJax errors, no raw TeX left. Not yet tested on a real iPhone.
+  Still open: the live template's wide inline math on phones (fold the `p2b-wide` rule
+  into the template?).
+  Follow-ups the same day: citations and cross-refs are `<a data-ref|data-target>` with no
+  href (the page jumps via JS), so they did nothing in the Files app; the export now adds
+  `href="#id"` to all 1,595 (only for targets that exist). Then **tap-to-preview**:
+  `phone_render.js` pre-builds every popup the desktop shows on hover (reference text;
+  figure / table / equation / theorem / footnote preview) as hidden bottom sheets at the end
+  of the page. First attempt: show them with CSS `:hover`, relying on iOS's
+  first-tap-is-hover. That works in Safari, but **not in the Files preview** (tested on the
+  user's iPhone). Final version: each link becomes a `<label>` for a hidden radio button,
+  and `.p2b-r:checked + .p2b-pop` shows the sheet. This uses native form controls, no JS and
+  no hover. One radio group means one sheet at a time. The sheet has "Jump to … ↓" (the
+  link's old job) and ✕ (checks a "none" radio), and a best-effort `:has(:target)` rule
+  closes it after jumping. Desktop-verified (tap opens without scrolling, a second sheet
+  replaces the first, ✕ closes, Jump lands + closes); iPhone still to confirm. Files roughly
+  double in size (each referenced figure is copied into its sheet): 0.8–6.4 MB.
 - **Chat models track the CLI → Sonnet/Opus 5.5** (2026-10-04): audit of "are the chat's
   models up to date?". The picker sends aliases (`haiku`/`sonnet`/`opus`), which resolve
   *inside the `claude` binary the server spawns*. That was CLI 2.1.268, whose aliases still

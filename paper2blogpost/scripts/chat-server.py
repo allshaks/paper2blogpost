@@ -303,7 +303,7 @@ class Ctx:
         fast, grounded chat); on => just the web tools so Claude can look things up.
         Web access needs BOTH --tools (makes them available) and --allowedTools (grants
         permission) — with only the former, headless runs get denied at call time.
-        Effort is dropped for Haiku, which doesn't accept it.
+        Effort is dropped for Haiku 4.5 and older, which reject it (see rejects_effort).
         """
         m = model or self.model
         tools = "WebSearch,WebFetch" if internet else ""
@@ -320,7 +320,7 @@ class Ctx:
             cmd += ["--allowedTools", tools]
         if m:
             cmd += ["--model", m]
-        if effort and not (m and "haiku" in m.lower()):
+        if effort and not (m and rejects_effort(m)):
             cmd += ["--effort", effort]
         if session_id:
             cmd += ["--resume", session_id]
@@ -343,6 +343,82 @@ class Ctx:
             if proc.returncode not in (0, None):
                 err = (proc.stderr.read() or "").strip()[:400]
                 yield {"type": "_error", "message": err or f"claude exited {proc.returncode}"}
+
+
+# ---- Which models the picker offers: ask the installed CLI, no API call ----
+# Each alias resolves INSIDE the claude binary to the newest model that CLI knows. Its
+# stream-json `init` event names the exact model before any request is sent, so we spawn
+# `claude -p --model <alias>`, read that one line, and kill it: ~0.5 s, zero tokens.
+# Cached for an hour, so a `claude update` shows up in the picker without a server restart.
+MODEL_ALIASES = ["fable", "opus", "sonnet", "haiku"]       # most capable → fastest
+_models = {"at": 0.0, "list": [], "by_alias": {}}
+_models_lock = threading.Lock()
+
+
+def _resolve_alias(alias):
+    try:
+        p = subprocess.Popen(
+            ["claude", "-p", "x", "--output-format", "stream-json", "--verbose", "--tools", "",
+             "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+             "--no-session-persistence", "--model", alias],
+            cwd=str(Path.home()), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return None
+    model = None
+    try:
+        deadline = time.time() + 20
+        for line in p.stdout:
+            if time.time() > deadline:
+                break
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("type") == "system" and ev.get("subtype") == "init":
+                model = ev.get("model")
+                break
+    finally:
+        p.kill()
+        p.wait()
+    return model
+
+
+def model_label(model_id):
+    """claude-opus-5-5 → "Opus 5.5"; claude-haiku-4-5-20251001 → "Haiku 4.5"."""
+    m = re.match(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$", model_id or "")
+    if not m:
+        return model_id
+    return m.group(1).capitalize() + " " + m.group(2) + ("." + m.group(3) if m.group(3) else "")
+
+
+def available_models(max_age=3600):
+    """[{"value": alias, "id": exact id, "label": "Opus 5.5"}, …] for the chat picker."""
+    with _models_lock:
+        if _models["list"] and time.time() - _models["at"] < max_age:
+            return _models["list"]
+        found = {}
+        threads = [threading.Thread(target=lambda a=a: found.__setitem__(a, _resolve_alias(a)))
+                   for a in MODEL_ALIASES]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        lst = [{"value": a, "id": found[a], "label": model_label(found[a])}
+               for a in MODEL_ALIASES if found.get(a)]
+        if lst:                                   # keep the last good list if the CLI hiccups
+            _models.update(at=time.time(), list=lst, by_alias={x["value"]: x["id"] for x in lst})
+        return _models["list"]
+
+
+def rejects_effort(model):
+    """Haiku 4.5 (and older Haikus) reject --effort; Haiku 5.5 and every current model take it.
+    Judge by the resolved id, so the alias "haiku" is fine once it means Haiku 5.5."""
+    mid = (_models["by_alias"].get(model) or model or "").lower()
+    if mid == "haiku":                            # alias not resolved yet: resolve now
+        available_models()
+        mid = (_models["by_alias"].get("haiku") or "haiku").lower()
+    return bool(re.search(r"haiku-[34]\b|haiku-[34]-|^haiku$", mid))
 
 
 # One persistent server can serve MANY posts. Each post folder gets its own Ctx
@@ -575,6 +651,8 @@ class Handler(SimpleHTTPRequestHandler):
         if endpoint is not None:
             if endpoint == "ping":
                 return self._json({"ok": True})            # server is up (post-agnostic)
+            if endpoint == "models":
+                return self._json({"models": available_models()})   # post-agnostic too
             if post_dir is None:
                 return self._json({"error": "unknown post"}, 404)
             ctx = get_ctx(post_dir)
@@ -923,6 +1001,7 @@ def main():
     posts = [] if single else [c.name for c in sorted(root.iterdir())
                                if c.is_dir() and (c / "index.html").exists()]
 
+    threading.Thread(target=available_models, daemon=True).start()   # warm the picker list
     httpd = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     url = f"http://127.0.0.1:{args.port}/"
     print(f"paper2blogpost chat server → {url}")

@@ -72,7 +72,10 @@ Grounding the call in a live web search fixes that: the summary is built from wh
 actually out there, so it's accurate across the whole bibliography, not just famous
 papers. The cost is a couple of web searches on the reader's key per click —
 cheap, and only when they actually ask. The tool version is `web_search_20250305`
-(the variant that works on Haiku).
+(the variant that works on Haiku; the `_20260209` dynamic-filter one is Fable / Opus /
+Sonnet only). The model is `claude-haiku-5-5`, sent with `thinking: {type: "disabled"}`:
+Haiku 5.5 thinks by default, and thinking tokens count against the small `max_tokens`
+these calls use, which could truncate a summary.
 
 All of that lives in `assets/template.html`. As the author of the post you don't
 implement any of it — you just provide faithful `citation` lines (title + authors

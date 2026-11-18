@@ -67,14 +67,20 @@ command from a `systemd --user` service or a login script instead.
 
 ## In the chat UI
 
-- **Model + effort pickers** in the header (Haiku / Sonnet / Opus; low…max). Sent
-  per message; effort is dropped automatically for Haiku (which rejects it). The
+- **Model + effort pickers** in the header (low…max effort). Sent per message. The
   default is **Sonnet** / medium (the last-used choice is remembered in localStorage).
-  The picker sends the CLI's **aliases** (`haiku` / `sonnet` / `opus`), and so do Define,
-  Rewrite, and the hover summaries. Each resolves to the newest model *the installed
-  `claude` CLI* knows, so **keep the CLI updated** (`claude update`; no server restart
-  needed, since every request spawns a fresh `claude`). An old CLI silently serves the
-  previous generation, and can't run models newer than itself at all (API 400).
+  The picker sends the CLI's **aliases** (`fable` / `opus` / `sonnet` / `haiku`), and so
+  do Define, Rewrite, and the hover summaries. Each resolves to the newest model *the
+  installed `claude` CLI* knows, so **keep the CLI updated** (`claude update`; no server
+  restart needed, since every request spawns a fresh `claude`). An old CLI silently serves
+  the previous generation, and can't run models newer than itself at all (API 400).
+  **The picker shows the real versions** ("Opus 5.5", "Haiku 5.5"; hover shows the exact
+  id), from `GET …/__chat/models`. The server asks the CLI itself: it spawns
+  `claude -p --model <alias>`, reads the stream-json `init` event (which names the
+  resolved model *before* any API request), and kills it: ~0.5 s, zero tokens. The list
+  is cached for an hour, so a `claude update` shows up without a restart; the static
+  options are the offline fallback. Effort is dropped only for models that reject it
+  (Haiku 4.5 and older, judged from the resolved id in `rejects_effort`).
 - **🌐 Web toggle** — off runs a pure grounded chat (`--tools ""`, fast); on gives
   Claude `WebSearch`/`WebFetch` so it can look things up. Remembered in localStorage.
   **Both flags are required**: `--tools` only makes a tool *available*, while

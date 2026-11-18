@@ -583,9 +583,10 @@ body.chat-resizing{cursor:ew-resize; user-select:none}
   </header>
   <div class="ctrls">
     <select id="chat-model" title="Model">
-      <option value="haiku">Haiku</option>
-      <option value="sonnet">Sonnet</option>
+      <option value="fable">Fable</option>
       <option value="opus">Opus</option>
+      <option value="sonnet">Sonnet</option>
+      <option value="haiku">Haiku</option>
     </select>
     <select id="chat-effort" title="Reasoning effort">
       <option value="low">low</option>
@@ -671,7 +672,10 @@ if (matchMedia('(prefers-reduced-motion: no-preference)').matches){
    the spot with Haiku and caches it in the browser, so it's instant ever after.
    ========================================================================= */
 const PAPER = window.__PAPER__ || {title:'this paper', id:'paper'};
-const HAIKU_MODEL = 'claude-haiku-4-5';  // alias tracks the latest Haiku 4.5 snapshot
+// Haiku 5.5: the current Haiku (and ~10x cheaper than 4.5 on the reader's key). It thinks by
+// default, and thinking tokens count toward max_tokens — pointless for a two-line summary and
+// it could truncate one — so the requests below send thinking:{type:'disabled'}.
+const HAIKU_MODEL = 'claude-haiku-5-5';
 const KEY_LS = 'p2b-anthropic-key';
 function ctxHash(s){ s=s||''; let h=0; for(let i=0;i<s.length;i++){ h=(h*31+s.charCodeAt(i))|0; } return (h>>>0).toString(36); }
 // Two-level cache. The SUMMARY ("what is it about") is a property of the *reference*, so
@@ -768,6 +772,7 @@ async function generateSummary(ref){
     body: JSON.stringify({
       model: HAIKU_MODEL,
       max_tokens: 900,
+      thinking: {type:'disabled'},
       tools: [{type:'web_search_20250305', name:'web_search', max_uses:4}],
       messages:[{role:'user', content:prompt}]
     })
@@ -806,7 +811,7 @@ async function generateRelevance(ref, summary){
     method:'POST',
     headers:{ 'content-type':'application/json', 'x-api-key':key, 'anthropic-version':'2023-06-01',
       'anthropic-dangerous-direct-browser-access':'true' },
-    body: JSON.stringify({ model:HAIKU_MODEL, max_tokens:200, messages:[{role:'user', content:prompt}] })
+    body: JSON.stringify({ model:HAIKU_MODEL, max_tokens:200, thinking:{type:'disabled'}, messages:[{role:'user', content:prompt}] })
   });
   if (!res.ok){ let msg=`API error (${res.status})`;
     try { const j = await res.json(); if (j.error?.message) msg = j.error.message; } catch {}
@@ -1145,8 +1150,25 @@ xpop.addEventListener('mouseleave', hideX);
   // Light up only if the companion server answers; then restore any highlights.
   fetch('__chat/ping').then(r=>r.ok?r.json():null).then(d=>{
     if (d && d.ok){ serverUp = true; document.body.classList.add('chat-on');
-      launch.style.display='block'; loadRewrites().then(loadAnchors); loadDefinitions(); }
+      launch.style.display='block'; loadRewrites().then(loadAnchors); loadDefinitions(); loadModels(); }
   }).catch(()=>{});
+
+  // The picker's options come from the server, which asks the installed claude CLI what each
+  // alias means right now (fable/opus/sonnet/haiku → e.g. "Opus 5.5"). Values stay aliases, so
+  // a remembered choice survives model updates; the static options are the offline fallback.
+  function loadModels(){
+    fetch('__chat/models').then(r=>r.ok?r.json():null).then(d=>{
+      const list=(d&&d.models)||[]; if(!list.length) return;
+      modelSel.innerHTML='';
+      for(const m of list){
+        const o=document.createElement('option');
+        o.value=m.value; o.textContent=m.label; o.title=m.id; modelSel.appendChild(o);
+      }
+      if(![...modelSel.options].some(o=>o.value===cfg.model)) cfg.model='sonnet';
+      modelSel.value=cfg.model;
+      const sel=list.find(m=>m.value===cfg.model); modelSel.title=sel? 'Model: '+sel.id : 'Model';
+    }).catch(()=>{});
+  }
 
   // ---- settings (model / effort / internet), remembered ----
   const CFG='p2b-chat-cfg';
@@ -1154,7 +1176,8 @@ xpop.addEventListener('mouseleave', hideX);
   try{ Object.assign(cfg, JSON.parse(localStorage.getItem(CFG)||'{}')); }catch{}
   const saveCfg=()=>localStorage.setItem(CFG, JSON.stringify(cfg));
   modelSel.value=cfg.model; effortSel.value=cfg.effort; netBtn.classList.toggle('on', !!cfg.internet);
-  modelSel.onchange =()=>{ cfg.model=modelSel.value; saveCfg(); };
+  modelSel.onchange =()=>{ cfg.model=modelSel.value; saveCfg();
+    const o=modelSel.selectedOptions[0]; modelSel.title=o&&o.title? 'Model: '+o.title : 'Model'; };
   effortSel.onchange=()=>{ cfg.effort=effortSel.value; saveCfg(); };
   netBtn.onclick=()=>{ cfg.internet=!cfg.internet; netBtn.classList.toggle('on',cfg.internet); saveCfg(); };
 
