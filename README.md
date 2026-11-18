@@ -117,12 +117,25 @@ open http://127.0.0.1:8877/         # landing page lists every post; click one �
 
 See [`paper2blogpost/references/chat-mode.md`](paper2blogpost/references/chat-mode.md).
 
+## Reading on a phone
+
+`export_phone.py` turns posts into single, self-contained HTML files that need no
+JavaScript: math is pre-drawn as SVG and figures are embedded. By default they land in
+iCloud Drive (`paper2blogpost/` folder), so they open in the iPhone Files app, offline.
+
+```bash
+python ~/.claude/skills/paper2blogpost/scripts/export_phone.py --all   # re-run after new posts
+```
+
+Needs Node.js (the first run installs MathJax + jsdom into `~/.paper2blogpost/tools/`).
+The phone copies are for reading: the chat, popups and hovers stay on the Mac.
+
 ## Layout
 
 ```
 paper2blogpost/
 ├── SKILL.md                  # the workflow Claude follows
-├── scripts/                  # extract_text, extract_figures, assemble, chat-server
+├── scripts/                  # extract_text, extract_figures, assemble, chat-server, export_phone
 ├── assets/template.html      # the entire design (HTML + CSS + JS, inline)
 ├── references/               # authoring conventions, design notes, popups, chat mode
 └── evals/evals.json          # skill-creator eval benchmark

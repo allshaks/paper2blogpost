@@ -281,6 +281,19 @@ python scripts/chat-server.py --install [--model haiku]
 per-post lazy grounding/sessions, the `--install` LaunchAgent — are in
 `references/chat-mode.md`.
 
+### 8. (Optional) refresh the phone copies
+
+If the user reads posts on their phone, re-export after building. `export_phone.py` writes
+one self-contained, script-free HTML file per post (math pre-drawn as SVG, figures
+embedded) into iCloud Drive, so it opens in the iPhone Files app, offline:
+
+```bash
+python scripts/export_phone.py "<post-name>"     # or --all; skips posts already up to date
+```
+
+Needs Node.js; the first run installs `mathjax-full@3` + `jsdom` into
+`~/.paper2blogpost/tools/`. The copies are read-only: no chat, popups, or hovers.
+
 ## Voice: colloquial but complete
 
 You're translating from academic into human, not dumbing down. Keep every fact;
