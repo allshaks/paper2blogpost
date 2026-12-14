@@ -4,6 +4,21 @@ Running log of what's shipped and what's queued, so requested features don't get
 
 ## Shipped
 
+- **Symbol hover cards** (2026-12-14): every symbol in the math defines itself. Hovering
+  it (tapping on touch screens) shows a card with the symbol, its defining formula and one
+  sentence. Inspired by world-lab's "every symbol defines itself" pages. The skill writes
+  `build/symbols.json` (tex, also, def, words, optional section scope for letters that
+  change meaning). Assembly inlines it as `window.__SYMS__` and warns about entries that
+  match nothing; `--upgrade` carries it over or takes a newer `build/symbols.json`. A
+  MathJax preFilter tags the symbols at render time, so the stored TeX stays clean.
+  `scripts/test_symbols.js` checked the tagger, with a glossary that tags every letter, on
+  all 3,459 formulas of the 30 posts plus 20 hand-written edge cases (unbraced macro
+  arguments). None broke, none was drawn at a different size, and tagging twice changed
+  nothing. Its `--post <dir>` mode checks one post's glossary: entries that match nothing,
+  and symbols left without a card. Tested in the browser on Saxe et al. (65
+  entries, 279 symbols tagged, the scoped `u`/`E`/`a` correct per section): mouse hover,
+  touch tap, dark mode, and the equation "ask" click still working. Saxe keeps its glossary
+  as the demo; the other 29 posts have none yet, and each needs one written to get cards.
 - **Remove highlights; reference popups on Sonnet 5.5** (2026-12-14): each highlight's hover
   popup (chat / definition / rewrite) gets a quiet "Remove highlight" button; new
   `POST __chat/unhighlight` deletes the definition/rewrite, or switches a chat's highlight

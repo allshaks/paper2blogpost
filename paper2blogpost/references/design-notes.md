@@ -47,6 +47,20 @@ rainbow.
 - **Light/dark toggle**, remembered in `localStorage`.
 - **Gentle section reveal** on scroll (respects `prefers-reduced-motion`).
 - **MathJax** for equations.
+- **Symbol hover cards**: hovering a symbol in any formula (tapping it on a touch screen)
+  shows its glossary card: the symbol, its defining formula, one sentence (`#symtip`).
+  The glossary is `window.__SYMS__`, from `build/symbols.json`. Before MathJax draws a
+  formula in `<main>` or a cross-ref preview, a TeX preFilter (`p2bSymbolTagger`, next to
+  the MathJax config) wraps each glossary symbol in `\class{msym-N}{…}`. The stored TeX is
+  never changed, so `data-tex` snapshots, chat quotes and the phone copies see the plain
+  math. Chat replies and other popups are not tagged. Entries are matched most specific
+  first; letters inside font/accent commands (`\mathbf{x}`, `\mathbb{R}`, `\hat{x}`), text
+  commands, environment names, column specs and spacing dimensions are never matched.
+  A tag is braced (`{\class{…}{…}}`) so it can stand as a macro's argument (`\frac ab`,
+  `\sqrt N`), except on a base that a script follows (`a_i^2`), where braces would unstack
+  the scripts. `scripts/test_symbols.js` runs the tagger over every formula of every post
+  and fails if any formula stops compiling, is drawn at a different size, or tags
+  differently the second time.
 
 The Haiku call is a direct browser `fetch` to `api.anthropic.com` with the
 `anthropic-dangerous-direct-browser-access` header and the reader's key. Model id

@@ -28,6 +28,8 @@ Highlights:
   about?"* summary (Claude Sonnet, the reader's own key, cached in the browser).
 - **Live cross-references** — hover "Figure 3" / "Eq. 1" / "Table 2" to peek, click to
   jump.
+- **Symbols that define themselves** — hover any symbol in the math to see what it is,
+  its defining formula and a one-line explanation.
 - **Numbered citations**, clickable DOI / arXiv / URL links, a translucent table of
   contents, a reading-progress bar, light/dark, and real rendered math (MathJax).
 - **Optional local chat** woven into the post (see below).

@@ -499,6 +499,18 @@ body.chat-resizing{cursor:ew-resize; user-select:none}
   animation:phpulse 1.05s infinite ease-in-out}
 #rwpop .ph-dots i:nth-child(2){animation-delay:.16s}
 #rwpop .ph-dots i:nth-child(3){animation-delay:.32s}
+/* symbol hover cards: hover a symbol in the math to see what it stands for */
+#symtip{position:absolute; z-index:81; max-width:min(400px, calc(100vw - 28px)); padding:10px 13px;
+  background:var(--surface); color:var(--ink); border:1px solid var(--rule); border-left:3px solid var(--accent);
+  border-radius:10px; box-shadow:var(--shadow); font-family:var(--sans); font-size:13.5px; line-height:1.5;
+  pointer-events:none; opacity:0; transform:translateY(4px); transition:opacity .12s ease, transform .12s ease}
+#symtip.show{opacity:1; transform:none}
+#symtip .st-sym{font-size:17px; color:var(--ink)}
+#symtip .st-def{margin-top:3px; overflow:hidden}
+#symtip .st-def mjx-container[display="true"]{margin:.3em 0 !important; text-align:left !important}
+#symtip .st-words{margin-top:5px; color:var(--ink-soft)}
+#symtip mjx-container{max-width:100%; overflow:hidden}
+mjx-container [class*="msym-"]{cursor:help}
 /* the hover definition popup (document-anchored, scrolls with the page) */
 #defpop{position:absolute; z-index:79; display:none; max-width:340px; max-height:52vh; overflow-y:auto;
   overscroll-behavior:contain; background:var(--surface); color:var(--ink); border:1px solid var(--rule);
@@ -575,6 +587,7 @@ body.chat-resizing{cursor:ew-resize; user-select:none}
 <div id="defpop" role="dialog" aria-live="polite"></div>
 <div id="threadpop" role="dialog" aria-live="polite"></div>
 <div id="rwpop" role="dialog" aria-live="polite"></div>
+<div id="symtip" role="tooltip"></div>
 
 <!-- Chat (revealed only when the local companion server is running) -->
 <button id="chat-launch" title="Chat about this paper">💬 Ask&nbsp;Claude</button>
@@ -618,6 +631,7 @@ body.chat-resizing{cursor:ew-resize; user-select:none}
 <script>
 window.__REFS__ = {{REFS_DATA}};
 window.__PAPER__ = {{PAPER_DATA}};
+window.__SYMS__ = {{SYMBOLS_DATA}};
 </script>
 <script>
 /* ---------- reading progress ---------- */
@@ -1092,6 +1106,8 @@ function showX(link){
   if (!p) return;
   clearTimeout(xHideTimer);
   xpop.innerHTML = `<div class="xp-label">${esc(p.label)}</div>${p.inner}<div class="xp-hint">click to jump ↵</div>`;
+  const tsec = document.getElementById(link.dataset.target)?.closest('section[id]');
+  if (tsec) xpop.dataset.sec = tsec.id; else delete xpop.dataset.sec;   // scoped symbols in the preview
   place(xpop, link);
   xpop.classList.add('show');
   mjTypeset(xpop).then(()=>place(xpop, link));   // render any raw $…$ (e.g. a thmbox/footnote preview), re-place
@@ -1112,6 +1128,97 @@ document.querySelectorAll('a.xref').forEach(x => {
 });
 xpop.addEventListener('mouseenter', ()=>clearTimeout(xHideTimer));
 xpop.addEventListener('mouseleave', hideX);
+
+/* =========================================================================
+   Symbol hover cards. The tagger (next to the MathJax config, at the end of the
+   page) wrapped each glossary symbol in \class{msym-N}; hovering one shows
+   entry N of window.__SYMS__: the symbol, its definition, one sentence.
+   On touch screens a tap on the symbol shows the card.
+   ========================================================================= */
+(function(){
+  const SYMS = window.__SYMS__ || [];
+  const tip = document.getElementById('symtip');
+  if (!SYMS.length || !tip) return;
+  const cards = new Map();          // N -> a typeset card, built once on first show
+  let at = null, timer = 0;
+  function card(n){
+    if (!cards.has(n)){
+      const e = SYMS[n], el = document.createElement('div');
+      el.innerHTML = `<div class="st-sym">$${esc(e.tex)}$</div>`
+        + (e.def ? `<div class="st-def">$$${esc(e.def)}$$</div>` : '')
+        + (e.words ? `<div class="st-words">${esc(e.words)}</div>` : '');
+      cards.set(n, {el, queued: false});
+    }
+    return cards.get(n);
+  }
+  function show(n, g){
+    const c = card(n);
+    tip.replaceChildren(c.el);
+    place(tip, g);
+    // typeset once; the queue typesets whatever card is up when its turn comes, so a card
+    // that was swapped out in the meantime is simply typeset again on its next showing
+    if (!c.queued && !c.el.querySelector('mjx-container')){
+      c.queued = true;
+      mjTypeset(tip).then(() => { c.queued = false; if (at === g) place(tip, g); });
+    }
+  }
+  function hide(){ clearTimeout(timer); tip.classList.remove('show'); at = null; }
+  // MathJax's SVG glyph outlines miss most pointer positions: give each tagged symbol a
+  // transparent box (once per formula).
+  function arm(box){
+    let added = false;
+    for (const g of box.querySelectorAll('g[class*="msym-"]')){
+      if (g.dataset.msymBox) continue;
+      let b; try { b = g.getBBox(); } catch (err) { continue; }
+      g.dataset.msymBox = '1';
+      if (!b.width) continue;
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      for (const [k, v] of Object.entries({x: b.x, y: b.y, width: b.width, height: b.height, fill: 'transparent'})) r.setAttribute(k, v);
+      g.insertBefore(r, g.firstChild);
+      added = true;
+    }
+    return added;
+  }
+  function symbolOf(el){
+    const g = el.closest && el.closest('[class*="msym-"]');
+    if (!g || !g.closest('mjx-container') || g.closest('#symtip')) return null;
+    const c = [...g.classList].find(x => /^msym-\d+$/.test(x));
+    const n = c ? +c.slice(5) : -1;
+    return SYMS[n] ? {g, n} : null;
+  }
+  document.addEventListener('mouseover', ev => {
+    const t = ev.target;
+    if (!(t instanceof Element)) return;
+    const box = t.closest('mjx-container');
+    if (box && !box.closest('#symtip') && arm(box)){   // the pointer may already be over a symbol that just got its box
+      const under = document.elementFromPoint(ev.clientX, ev.clientY);
+      if (under && under !== t){ under.dispatchEvent(new MouseEvent('mouseover', {bubbles: true, clientX: ev.clientX, clientY: ev.clientY})); return; }
+    }
+    const s = symbolOf(t);
+    if (!s){ if (at) hide(); return; }
+    if (s.g === at) return;
+    hide(); at = s.g;
+    timer = setTimeout(() => show(s.n, s.g), 120);
+  });
+  document.addEventListener('mouseout', ev => {
+    if (at && !(ev.relatedTarget instanceof Node && at.contains(ev.relatedTarget))) hide();
+  });
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape') hide(); });
+  // Touch: a tap on a symbol shows its card (and doesn't also open the equation's chat bubble).
+  let touch = false;
+  document.addEventListener('pointerdown', ev => { touch = ev.pointerType === 'touch'; }, true);
+  window.addEventListener('click', ev => {
+    if (!touch) return;
+    const box = ev.target.closest && ev.target.closest('mjx-container');
+    // the first tap on a formula gives its symbols their boxes; then look again under the finger
+    const hit = (box && arm(box) && document.elementFromPoint(ev.clientX, ev.clientY)) || ev.target;
+    const s = symbolOf(hit);
+    if (!s){ if (at) hide(); return; }
+    ev.stopPropagation(); ev.preventDefault();
+    if (s.g === at){ hide(); return; }
+    hide(); at = s.g; show(s.n, s.g);
+  }, true);
+})();
 </script>
 
 <!-- MathJax for equations (papers are full of them; keep them as real math) -->
@@ -1906,7 +2013,130 @@ xpop.addEventListener('mouseleave', hideX);
   }
 })();
 </script>
-<script>window.MathJax={tex:{inlineMath:[['$','$'],['\\(','\\)']],displayMath:[['$$','$$'],['\\[','\\]']]},svg:{fontCache:'global'}};</script>
+<script>
+/* =========================================================================
+   Symbol hover definitions. The post's glossary (window.__SYMS__, built from
+   build/symbols.json) lists each symbol's TeX, its defining formula and one
+   sentence. Before MathJax draws a formula in the article (or in a cross-ref
+   preview), the tagger below wraps every glossary symbol it finds in
+   \class{msym-N}{…}; the hover script further down shows entry N's card.
+   The stored TeX is never changed — tagging happens only inside MathJax.
+   ========================================================================= */
+/* P2B-SYMTAG-BEGIN (scripts/test_symbols.js extracts this block) */
+function p2bSymbolTagger(entries){
+  // Font and accent commands: a symbol written in their argument is a DIFFERENT symbol
+  // (bold x is a vector, x a scalar; the R of \mathbb{R} is not a variable R).
+  const FONT = '\\\\(?:mathbf|boldsymbol|bm|pmb|mathcal|mathbb|mathfrak|mathscr|mathsf|mathit|mathrm|mathtt|mathbfit|vec|hat|bar|tilde|dot|ddot|dddot|widehat|widetilde|overline|underline|check|breve|acute|grave|mathring|overrightarrow|overleftarrow)\\s*(?:\\{[^{}]*)?';
+  const reEsc = s => s.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&');
+  const isLetter = t => /^[A-Za-z]$/.test(t);
+  const isWord = t => /^\\[A-Za-z]+$/.test(t);
+  function tokens(tex){ return tex.match(/\\[A-Za-z]+|\\.|\S/g) || []; }
+  // One written form of a symbol -> a regex source. Whitespace between tokens is free and
+  // any single token may be braced or not (s_\alpha = s_{\alpha}, \mathbf x = \mathbf{x}).
+  function pattern(tex){
+    const tk = tokens(tex), parts = [];
+    for (let i = 0; i < tk.length; i++){
+      if (tk[i] === '{' && tk[i+2] === '}' && tk[i+1] && tk[i+1] !== '{' && tk[i+1] !== '}') { parts.push(tk[i+1]); i += 2; }
+      else parts.push(tk[i]);
+    }
+    if (!parts.length) return null;
+    // A letter must not be part of a command name (the a of \alpha); letters side by side
+    // are a product in TeX (ab = a times b), so each is its own symbol. A command must not
+    // run on into a longer one. Only the bare form of the first/last token is checked.
+    const n = parts.length;
+    const body = parts.map((t, k) => {
+      if (t === '{' || t === '}') return reEsc(t);
+      const pre = (k === 0 && isLetter(t)) ? '(?<!\\\\[A-Za-z]*)' : '';
+      const post = (k === n - 1 && isWord(t)) ? '(?![A-Za-z])' : '';
+      // a longer symbol starts with a bare token: in X^{j}_{i} the {j} belongs to the ^
+      if (k === 0 && n > 1) return `${pre}${reEsc(t)}`;
+      return `(?:\\{\\s*${reEsc(t)}\\s*\\}|${pre}${reEsc(t)}${post})`;
+    }).join('\\s*');
+    return `(?<!${FONT})` + body + (parts[n - 1] === "'" ? '' : "(?!\\s*')");
+  }
+  const list = (entries || []).map((e, i) => {
+    const forms = [e.tex, ...(e.also || [])].filter(Boolean);
+    const srcs = forms.map(pattern).filter(Boolean);
+    if (!srcs.length) return null;
+    let re; try { re = new RegExp(srcs.join('|'), 'g'); } catch (err) { return null; }
+    const size = Math.max(...forms.map(f => tokens(f).length));
+    return {i, re, size, sections: (e.sections && e.sections.length) ? new Set(e.sections) : null};
+  }).filter(Boolean).sort((a, b) => b.size - a.size || a.i - b.i);   // most specific first
+  // Spans no pattern may touch: the arguments of text-like commands, \class groups (so
+  // tagging twice changes nothing), environment names and array column specs.
+  function guarded(tex){
+    const out = [];
+    const cmd = /\\(?:class\s*\{[^{}]*\}|text[a-z]*|textcolor\s*\{[^{}]*\}|operatorname\*?|mathrm|mbox|hbox|label|tag\*?|ref|eqref|href|url|color|hspace\*?|vspace\*?|mspace|kern|begin|end)\s*\{/g;
+    let m;
+    while ((m = cmd.exec(tex))){
+      let j = cmd.lastIndex, depth = 1;
+      while (j < tex.length && depth){ const c = tex[j]; if (c === '\\'){ j += 2; continue; } if (c === '{') depth++; else if (c === '}') depth--; j++; }
+      out.push([m.index, j]);
+      cmd.lastIndex = j;
+    }
+    const spec = /\\begin\s*\{(?:array|tabular|subarray)\}\s*(\{[^{}]*\})|\\(?:kern|mkern|hskip|mskip|mspace|hspace|raise|lower|moveleft|moveright)\s*-?\s*[\d.]+\s*[a-z]{2}|\\\\\s*\[[^\]]*\]/g;
+    while ((m = spec.exec(tex))) out.push([m.index, m.index + m[0].length]);
+    return out;
+  }
+  function tag(tex, scope){
+    for (const e of list){
+      if (e.sections && !(scope && e.sections.has(scope))) continue;
+      const G = guarded(tex);
+      e.re.lastIndex = 0;
+      tex = tex.replace(e.re, (hit, at, src) => {
+        const end = at + hit.length;
+        // inside a guarded span, or cutting one, is off limits; covering a whole one is fine
+        if (G.some(([s, f]) => (at > s && at < f) || (end > s && end < f) || (at === s && end < f))) return hit;
+        // The tag must take exactly the place the symbol had. A symbol that was a braced group
+        // ({N}) keeps its braces outside the \class. Otherwise the tag is braced, since the
+        // symbol may be a macro's argument (\frac ab, \sqrt N, \pmod p, x_N) and a bare \class
+        // would take that argument's place. The exception is a base that a sub/superscript
+        // follows (a_i^2): braced, the script would land beside it instead of stacking.
+        const g = /^\{([^]*)\}$/.exec(hit);
+        if (g && !/[{}]/.test(g[1])) return `{\\class{msym-${e.i}}{${g[1]}}}`;
+        const before = src.slice(0, at).replace(/\s+$/, '').slice(-1), next = src.slice(end).replace(/^\s+/, '')[0];
+        // a bare sub/superscript is one token: in h_i^{(l)} the ^{(l)} is h's, not i's
+        if ((before === '_' || before === '^') && tokens(hit).length > 1) return hit;
+        const t = `\\class{msym-${e.i}}{${hit}}`;
+        return (before !== '_' && before !== '^' && (next === '_' || next === '^')) ? t : `{${t}}`;
+      });
+    }
+    return tex;
+  }
+  return {tag, size: list.length};
+}
+/* P2B-SYMTAG-END */
+(function(){
+  const S = p2bSymbolTagger(window.__SYMS__);
+  // The section a formula sits in (for entries scoped with "sections"); a cross-ref preview
+  // carries its target's section in data-sec.
+  function scopeOf(node){
+    const el = node && (node.nodeType === 1 ? node : node.parentElement);
+    if (!el) return {ok: false};
+    const box = el.closest('#xpop, main');
+    if (!box) return {ok: false};                 // chat replies, rewrites, popups: not tagged
+    const hold = el.closest('[data-sec]');
+    const sec = hold ? hold.dataset.sec : (el.closest('section[id]') || {}).id;
+    return {ok: true, sec: sec || null};
+  }
+  window.MathJax = {
+    loader: S.size ? {load: ['[tex]/html']} : {},
+    tex: Object.assign({inlineMath:[['$','$'],['\\(','\\)']], displayMath:[['$$','$$'],['\\[','\\]']]},
+                       S.size ? {packages: {'[+]': ['html']}} : {}),
+    svg: {fontCache: 'global'},
+    startup: {
+      ready(){
+        MathJax.startup.defaultReady();
+        if (!S.size) return;
+        MathJax.startup.input[0].preFilters.add(({math}) => {
+          const where = scopeOf(math.start && math.start.node);
+          if (where.ok) math.math = S.tag(math.math, where.sec);
+        });
+      },
+    },
+  };
+})();
+</script>
 <!-- SVG output, deliberately: CHTML positions each glyph as HTML text with em-based offsets,
      which round to device pixels PER GLYPH at fractional font sizes (the 14.5px chat bubbles)
      — visibly wobbly baselines in \text{…}. SVG draws the whole formula as one geometric

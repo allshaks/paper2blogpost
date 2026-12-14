@@ -211,6 +211,17 @@ Two parts:
   Full rationale + schema in `references/reference-popups.md`. Copy `refs.json` into the deliverable's `refs/`
   folder too.
 
+### 4b. The symbol glossary: every symbol defines itself on hover
+
+Once the sections are written, list the post's notation in `$BUILD/symbols.json`. For each
+symbol give its exact TeX, its defining formula if it has one, and one sentence on what it
+is. Readers then hover any symbol in any formula (or tap it on a touch screen) to see that
+card. The script-free phone copies don't have the cards.
+Cover every symbol a reader might need to look up. Where a letter means different things in
+different sections, give one entry per meaning, scoped with `"sections": [ids]`. The format
+and what to include are in `references/authoring.md` ("Symbol glossary"). Assembly warns
+about entries that never appear in the math; fix those.
+
 ### 5. Assemble
 
 Stitch everything into the template — writing `index.html` at the top of the post
@@ -253,6 +264,11 @@ Open the assembled `index.html` and verify against the promises:
   in the prose actually links to its box, not just the figures.
 - **Navigation:** TOC links scroll smoothly and highlight the active section;
   progress bar moves; dark mode works; equations render.
+- **Symbols:** run `NODE_PATH=~/.paper2blogpost/tools/node_modules node
+  scripts/test_symbols.js --post "$POST"`. It runs the page's own tagger with the glossary
+  and lists entries that match nothing and symbols left without a card. Fix the first list.
+  In the second, give a card to everything that isn't standard notation. Then hover a few
+  symbols (inline and in a display equation, in two different sections) to see the right card.
 - **Content fidelity:** spot-check a section against the original — nothing
   important was dropped in the name of friendliness.
 
@@ -327,6 +343,9 @@ Both say the same thing. One of them you'd read on a couch.
 - `scripts/extract_figures.py` — pixel-faithful figure extraction (region render).
 - `scripts/assemble.py` — stitch sections + data into the template.
 - `scripts/chat-server.py` — optional local companion server for chat mode.
+- `scripts/test_symbols.js` — `--post <dir>` checks one post's symbol glossary (step 6);
+  with no arguments it checks the template's symbol tagger on every formula of every post
+  (run that after changing the tagger). Needs the Node tools the phone export installs.
 - `assets/template.html` — the entire design (HTML + CSS + JS). Iterate here.
 - `references/authoring.md` — exact HTML conventions for sections, figures,
   citations, equations, meta, references. Read before translating.

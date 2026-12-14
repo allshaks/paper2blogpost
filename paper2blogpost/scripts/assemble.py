@@ -13,6 +13,8 @@ Expected build layout (created by the skill as it works):
   <build>/sections/*.html        sorted by filename; each a <section id="..."><h2>...</h2>...</section>
   <build>/references_list.html   the bibliography (an <ol> of <li id="ref-N">...)
   <build>/refs.json              {"ref-N": {num, citation, summary, relevance}}
+  <build>/symbols.json           the symbol glossary for the hover cards (optional):
+                                 [{tex, also?, def?, words, sections?}, ...]
   <build>/figures/               figure images referenced by the sections
 
 Two post modes share this one template: 'full' (default — a complete colloquial
@@ -118,6 +120,48 @@ def autolink_xrefs(content: str):
     return ''.join(out), added[0]
 
 
+# ---- symbol glossary (hover cards) ------------------------------------------------
+# build/symbols.json lists the post's symbols; the template's tagger finds them in the
+# math at render time (the stored TeX is never changed). See references/authoring.md.
+def load_symbols(path: Path) -> list:
+    if not path.exists():
+        return []
+    data = json.loads(path.read_text())
+    if not isinstance(data, list):
+        raise SystemExit(f"{path}: expected a JSON list of symbol entries.")
+    clean = []
+    for i, e in enumerate(data):
+        if not isinstance(e, dict) or not str(e.get("tex", "")).strip() or not str(e.get("words", "")).strip():
+            raise SystemExit(f"{path}: entry {i} needs at least \"tex\" and \"words\": {e!r}")
+        clean.append({k: e[k] for k in ("tex", "also", "def", "words", "sections") if e.get(k)})
+    return clean
+
+
+def symbols_js(syms: list) -> str:
+    return json.dumps(syms, ensure_ascii=False).replace("</", "<\\/")
+
+
+_MATH_RE = re.compile(r"\$\$.*?\$\$|\$[^$]+?\$|\\\(.*?\\\)|\\\[.*?\\\]", re.DOTALL)
+
+
+def report_symbols(syms: list, content: str):
+    """Print how many glossary entries there are, and warn about any whose TeX never
+    occurs in the article's math (a typo, or a written form the tagger can't see)."""
+    if not syms:
+        print("  no build/symbols.json → math symbols have no hover cards.")
+        return
+    squash = lambda t: re.sub(r"[\s{}]", "", t)
+    ids = set(re.findall(r'<section[^>]*\bid="([^"]+)"', content))
+    math = squash(" ".join(_MATH_RE.findall(content)))
+    unused = [e["tex"] for e in syms if not any(squash(f) in math for f in [e["tex"], *e.get("also", [])])]
+    badsec = sorted({s for e in syms for s in e.get("sections", []) if s not in ids})
+    print(f"  symbol glossary: {len(syms)} entries")
+    if unused:
+        print(f"  ⚠ {len(unused)} glossary entries never appear in the math: {', '.join(unused)}")
+    if badsec:
+        print(f"  ⚠ glossary \"sections\" name ids no section has: {', '.join(badsec)}")
+
+
 def default_template() -> Path:
     return Path(__file__).resolve().parent.parent / "assets" / "template.html"
 
@@ -168,6 +212,7 @@ def build_post(build: Path, template_path: Path, out: Path, mode: str = None):
     paper_data = {"title": title, "id": paper_id}
 
     content, nlinks = autolink_xrefs("\n".join(content_parts))   # wrap missed "Theorem N"/… mentions
+    syms = load_symbols(build / "symbols.json")
 
     out_html = fill(template, {
         "{{BODY_CLASS}}": body_class,
@@ -180,6 +225,7 @@ def build_post(build: Path, template_path: Path, out: Path, mode: str = None):
         "{{REFERENCES_LIST}}": ref_list,
         "{{REFS_DATA}}": json.dumps(refs_data, ensure_ascii=False).replace("</", "<\\/"),
         "{{PAPER_DATA}}": json.dumps(paper_data, ensure_ascii=False).replace("</", "<\\/"),
+        "{{SYMBOLS_DATA}}": symbols_js(syms),
     })
     out.parent.mkdir(parents=True, exist_ok=True)   # so --out can point anywhere (e.g. the central store)
     out.write_text(out_html)
@@ -200,6 +246,7 @@ def build_post(build: Path, template_path: Path, out: Path, mode: str = None):
     print(f"Wrote {out}  [{mode}]  ({len(section_files)} sections, {len(refs_data)} refs, "
           f"{len(referenced)} figures referenced, {nlinks} cross-ref links auto-added"
           f"{'; chat grounded' if grounded else '; no build/text/full.txt → chat ungrounded'}).")
+    report_symbols(syms, content)
 
 
 # --- upgrade: pull the filled content back out of an assembled post, re-stitch into
@@ -226,6 +273,9 @@ def extract_fields(html: str) -> dict:
         # these two are single-line JS assignments — match without DOTALL so `.` can't run past the line
         "{{REFS_DATA}}":       grab(r'window\.__REFS__\s*=\s*(\{.*\})\s*;', re.IGNORECASE),
         "{{PAPER_DATA}}":      grab(r'window\.__PAPER__\s*=\s*(\{.*\})\s*;', re.IGNORECASE),
+        # optional (posts from before the glossary have none) — never None, so the
+        # placeholder can't be left as a literal JS syntax error
+        "{{SYMBOLS_DATA}}":    grab(r'window\.__SYMS__\s*=\s*(\[.*\])\s*;', re.IGNORECASE) or "[]",
     }
 
 
@@ -244,6 +294,14 @@ def upgrade_post(target: str, template_path: Path):
     if missing:
         raise SystemExit(f"Couldn't extract {', '.join(missing)} from {index}. "
                          "Is it a post assembled by this skill? (Nothing was changed.)")
+
+    # a glossary written (or edited) for this post since it was built wins over the copy
+    # inside the page: write <post>/build/symbols.json, then --upgrade to add hover cards
+    side = index.parent / "build" / "symbols.json"
+    syms = None
+    if side.exists():
+        syms = load_symbols(side)
+        fields["{{SYMBOLS_DATA}}"] = symbols_js(syms)
 
     # retro-fix missed internal links on the extracted article (idempotent — skips existing <a>)
     nlinks = 0
@@ -266,6 +324,12 @@ def upgrade_post(target: str, template_path: Path):
     print(f"  re-skinned to {template_path}")
     print(f"  carried over: {ntoc} TOC entries, {nrefs} references, and the full article + hero + meta")
     print(f"  auto-added {nlinks} internal cross-ref links (Theorem/Definition/Figure/… mentions)")
+    if syms is not None:
+        print(f"  took the symbol glossary from {side}")
+        report_symbols(syms, fields["{{CONTENT}}"])
+    else:
+        n = fields["{{SYMBOLS_DATA}}"].count('"tex"')
+        print(f"  symbol glossary: {n} entries carried over" if n else "  no symbol glossary (no build/symbols.json)")
     print(f"  backup of the old post: {backup}")
     if leftover:
         print(f"  ⚠ the new template has placeholders the old post didn't provide: {', '.join(leftover)} "

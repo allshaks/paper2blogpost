@@ -145,6 +145,68 @@ cosmetic one. So:
 When unsure, mirror the source glyph-for-glyph and weight-for-weight. Colloquial phrasing
 around the math is encouraged; altered math is not.
 
+## Symbol glossary — every symbol defines itself on hover
+
+Hovering a symbol in any formula of the post (inline or display), or tapping it on a touch
+screen (not in the script-free phone copies), shows a small card: the symbol, its defining formula if it has one, and one plain
+sentence saying what it is. The cards come from **`$BUILD/symbols.json`**, which you write
+once the sections are done (you know the notation best by then). Assembly inlines it, and
+the template finds each symbol in the math when MathJax draws the page. **You never add
+markup to the math itself.**
+
+```json
+[
+  {"tex": "\\Sigma^{31}", "def": "\\Sigma^{31} = \\sum_\\mu y^\\mu x^{\\mu T}",
+   "words": "The input–output correlation matrix: everything the network has to learn."},
+  {"tex": "\\mathbf{x}", "words": "The input vector."},
+  {"tex": "x_i", "also": ["x_j"], "words": "One entry of the input $\\mathbf{x}$."},
+  {"tex": "u", "sections": ["three-layer"], "def": "u \\equiv ab", "words": "How much of the mode is learned so far."},
+  {"tex": "u", "sections": ["depth"], "def": "u = \\prod_i a_i", "words": "The same, for the whole deep network."}
+]
+```
+
+- **`tex`** (required): the symbol exactly as the post writes it. Spacing and optional
+  braces don't matter (`s_\alpha` also finds `s_{\alpha}`, `\mathbf x` finds `\mathbf{x}`).
+  Font and accents do: `\mathbf{x}`, `x`, `\hat{x}` and `x'` are three different entries,
+  just as they are three different objects. Indexed forms are entries too (`a^\alpha`,
+  `W^{21}`, `x_i^l`). The most specific form wins, so `s_\alpha` takes the whole of
+  `s_\alpha` and `s` only what's left.
+- **`also`** (optional): other written forms of the same symbol (`x_j` beside `x_i`,
+  `W^{21\,T}` beside `W^{21}`).
+- **`def`** (optional): its defining formula, as TeX, if the paper gives one
+  (`\tau = 1/\lambda`). Leave it out for a primitive quantity (an input, a learning rate).
+- **`words`** (required): one sentence, from the paper's own explanation, of what the
+  symbol is. Inline math in `$…$` is fine.
+- **`sections`** (optional): ids of the `<section>`s where this meaning holds. Use it when
+  a letter means different things in different places. A scoped entry stays out of the
+  sections it doesn't name (and out of the TL;DR box, which has no id). An unscoped entry
+  applies everywhere else.
+
+**What to include:** every symbol a reader might need to look up: variables, parameters,
+indices that carry meaning, matrices, sets, functions and operators **the paper defines**,
+and named constants. Leave out standard notation used in its standard sense (`\sum`,
+`\log`, `\mathbb{R}`, `\nabla`, `O(\cdot)`, the transpose `T`) and digits. In TeX, letters
+side by side are a product, so `ab` finds both `a` and `b`. Letters inside `\text{…}`,
+`\mathrm{…}` and `\operatorname{…}` are never matched.
+
+Assembly prints how many entries the glossary has and **warns about any entry that never
+appears in the math** (a typo, or a written form the post doesn't use) and about any
+`sections` id that no section has. That check is a quick text search. The exact one runs the
+page's own tagger:
+
+```bash
+NODE_PATH=~/.paper2blogpost/tools/node_modules node scripts/test_symbols.js --post "$POST"
+```
+
+It lists the entries that match nothing, and every symbol left without a card, with counts.
+Standard notation in that second list (`d` of `dt`, a transpose `T`, `\mathbb{R}`) is fine
+to leave. Anything the paper defines needs an entry. A post without `symbols.json` still
+builds; its symbols just have no cards.
+
+To give an **existing post** a glossary, write `<post>/build/symbols.json` and re-run
+`assemble.py --upgrade <post>`. A `build/symbols.json` always wins over the copy inside the
+page.
+
 ## Formal statements — Definition / Theorem / Proof boxes
 
 Math papers are full of formal environments — Definition, Theorem, Lemma, Proposition,
