@@ -2,7 +2,7 @@
 
 When a reader hovers a citation, a small card shows the bibliographic line and a
 **"What is it about?"** button. Clicking it generates a colloquial summary *right
-then* with Claude Haiku and caches it in the reader's browser, so it's instant
+then* with Claude Sonnet and caches it in the reader's browser, so it's instant
 every time after. You do **not** pre-write summaries at build time.
 
 ## Why lazy instead of pre-generated
@@ -57,7 +57,7 @@ So when the reader clicks:
    cheap, fast follow-up call; if there's no API key or it fails, the popup just shows
    the summary alone (the note is optional, never a blocker);
 3. only the **first** time a reference is opened does the page do the expensive part: it
-   asks for the reader's key if needed, then calls Claude Haiku from the browser **with
+   asks for the reader's key if needed, then calls Claude Sonnet from the browser **with
    the `web_search` tool enabled** — look the work up, summarize what it finds — and
    caches the summary (per reference) plus that first "Why it's here" (per site).
 
@@ -65,20 +65,24 @@ The summary is deliberately **very short and very casual** — one or two breezy
 sentences, no jargon. The point of the split: a work cited ten times is summarized once
 (one web search, not ten), but still gets ten location-specific notes.
 
-**Why web search matters here.** Haiku summarizing a specific citation from memory
+**Why web search matters here.** A model summarizing a specific citation from memory
 alone is unreliable — for an obscure or recent work it will (rightly) refuse rather
 than fabricate, which gives the reader a useless "I don't know this paper" reply.
 Grounding the call in a live web search fixes that: the summary is built from what's
 actually out there, so it's accurate across the whole bibliography, not just famous
 papers. The cost is a couple of web searches on the reader's key per click —
-cheap, and only when they actually ask. The tool version is `web_search_20250305`
-(the variant that works on Haiku; the `_20260209` dynamic-filter one is Fable / Opus /
-Sonnet only). The model is `claude-haiku-5-5`, sent with `thinking: {type: "disabled"}`:
-Haiku 5.5 thinks by default, and thinking tokens count against the small `max_tokens`
-these calls use, which could truncate a summary.
+cheap, and only when they actually ask. The model is `claude-sonnet-5-5` (the current
+Sonnet, $2/$10 per MTok) with `web_search_20260318`, the current dynamic-filtering search
+tool. Sonnet 5.5 rejects `thinking: {type: "disabled"}` (400), so the calls keep its
+adaptive thinking but send `output_config: {effort: "low"}`, with roomy `max_tokens`
+(4000 summary / 1500 relevance — thinking counts against it; only what's generated is
+billed). They opt into refusal fallbacks (`anthropic-beta: server-side-fallback-2026-07-01`
++ `fallbacks: "default"`) and retry once without them if the API rejects that beta; a
+`pause_turn` from a long search loop is resumed (up to 3 times); a final `refusal` shows
+"Claude declined". Summaries cached in a browser from the earlier Haiku version stay.
 
 All of that lives in `assets/template.html`. As the author of the post you don't
 implement any of it — you just provide faithful `citation` lines (title + authors
 intact, so the search has something to match) and make sure `{{PAPER_DATA}}` ends up
-populated (the assembler does that from `meta.json`'s title, which Haiku uses as the
+populated (the assembler does that from `meta.json`'s title, which Sonnet uses as the
 "why does this paper cite it?" context).

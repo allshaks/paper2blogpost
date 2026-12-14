@@ -4,6 +4,27 @@ Running log of what's shipped and what's queued, so requested features don't get
 
 ## Shipped
 
+- **Remove highlights; reference popups on Sonnet 5.5** (2026-12-14): each highlight's hover
+  popup (chat / definition / rewrite) gets a quiet "Remove highlight" button; new
+  `POST __chat/unhighlight` deletes the definition/rewrite, or switches a chat's highlight
+  off while keeping the conversation. Reference popups moved from Haiku 5.5 to
+  `claude-sonnet-5-5` (effort low — it 400s on disabled thinking — `web_search_20260318`,
+  refusal fallbacks with a no-beta retry, `pause_turn` resume). The popup API change is
+  untested live (no API key on this machine).
+- **App icon** (2026-12-14): "math to prose" — a cream page on ink whose Σ turns into flowing
+  terracotta lines. `assets/icon/make_icon.py` (Pillow) renders it; the server embeds a 180 px
+  PNG and serves it as `/apple-touch-icon.png` + favicon, linked from the menu, so Safari's
+  "Add to Dock" uses it instead of a "P" monogram. (An existing Safari web app can't be
+  re-iconed from outside — macOS lets only Safari modify it — so re-add it.)
+- **Sort the posts menu** (2026-12-14): a "Sort by" control on the menu at `/` — date
+  created, date modified, first author, last author, paper title, publication date; a
+  direction toggle (newest/oldest, A→Z/Z→A); choice kept in localStorage; each card shows
+  the active key's value; posts missing a value sort last. "Modified" tracks a content
+  fingerprint in `<root>/.menu-dates.json` because `--upgrade` rewrites every index.html
+  (all 29 had the same 2026-11-18 mtime). Author/date parsing reworked into
+  `authors_list` / `published_of`, which also fixed the byline for posts whose citation
+  isn't inside the link (zhong-clock-and-pizza showed "arXiv:2306.17844"). meta.json can
+  override `authors` / `published`; the Fel post got its full 26-author list.
 - **Picker shows the CLI's current models; Haiku 5.5 / Fable 5.2** (2026-11-18): the
   picker was hard-coded to "Haiku / Sonnet / Opus" with no versions. The server now asks
   the installed CLI what each alias means: it spawns `claude -p --model <alias>`, reads the

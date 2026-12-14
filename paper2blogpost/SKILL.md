@@ -47,7 +47,7 @@ Three promises that define quality here:
    *caption* gets translated into friendly language.
 2. **Every reference survives**, and becomes interactive: hover a citation and a
    card offers a "What is it about?" button that generates a plain-language
-   summary on demand (via Claude Haiku, cached in the browser) — so the build
+   summary on demand (via Claude Sonnet, cached in the browser) — so the build
    never stalls summarizing 90 references most readers won't open.
 3. **It's a pleasure to navigate** — a translucent table of contents, smooth
    scrolling, a reading-progress bar, light/dark, real rendered math, and live
@@ -124,9 +124,11 @@ next step depends on a clean list. Also locate the bibliography (everything from
 `references_start` onward).
 
 Write `$BUILD/meta.json` (title, friendly `hero_title`, an inviting one-sentence
-`dek`, and `meta_html` crediting + linking the original authors). See
+`dek`, and `meta_html` crediting + linking the original authors — list **every** author
+in it when practical, since the posts menu sorts by first/last author; if you must
+abbreviate with "et al.", add `"authors": [full list]` to meta.json). See
 `references/authoring.md` for the exact shape. (The `title` also becomes the
-context Haiku uses when generating reference summaries, so make it the real paper
+context Sonnet uses when generating reference summaries, so make it the real paper
 title.)
 
 ### 2. Translate section by section — one at a time
@@ -203,7 +205,7 @@ Two parts:
 - **The citation data.** Write `$BUILD/refs.json` with `num`, `citation`, and
   `title` (the cited work's title, copied verbatim from the citation — used to bold
   it in the bibliography and popups) per reference. No summaries — those are
-  generated lazily by Claude Haiku when a reader clicks "What is it about?", then
+  generated lazily by Claude Sonnet when a reader clicks "What is it about?", then
   cached in their browser. This is deliberate: don't spend the build summarizing 90
   works most readers never open, and don't risk hallucinating about obscure ones.
   Full rationale + schema in `references/reference-popups.md`. Copy `refs.json` into the deliverable's `refs/`
@@ -230,7 +232,7 @@ python scripts/publish.py "$POST"      # best-effort ./<slug>-blogpost symlink i
 version"* eyebrow in the hero); it's a no-op for full posts. Assembly fills the design
 template, derives the table of contents from your section
 ids + headings, and inlines the citation data + paper title (the latter is what
-the in-browser Haiku call uses as context). It also **auto-writes the chat grounding
+the in-browser Sonnet call uses as context). It also **auto-writes the chat grounding
 text** — it copies `build/text/full.txt` → `<post>/chat/paper.md` — so the post is
 already chat-ready (see step 7); nothing to copy by hand. The whole design — translucent
 TOC, progress bar, reference popups, cross-reference previews, dark mode, math — lives
@@ -330,7 +332,7 @@ Both say the same thing. One of them you'd read on a couch.
   citations, equations, meta, references. Read before translating.
 - `references/concise.md` — the *concise* summary mode: what to keep/cut, the TL;DR
   box, `--mode concise`. Read this when the request is for a summary, not a full post.
-- `references/reference-popups.md` — refs.json schema + the lazy Haiku summary
+- `references/reference-popups.md` — refs.json schema + the lazy Sonnet summary
   mechanism (why we don't pre-generate summaries).
 - `references/design-notes.md` — design language, interactions, how to tune it.
 - `references/chat-mode.md` — the optional local chat companion (server + sidebar).

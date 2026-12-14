@@ -25,7 +25,7 @@ Highlights:
 - **Pixel-faithful figures** (multi-panel / multi-page aware); tables rebuilt as real
   HTML rather than screenshots.
 - **Every reference kept**, with hover popups and a lazy, web-grounded *"What is it
-  about?"* summary (Claude Haiku, the reader's own key, cached in the browser).
+  about?"* summary (Claude Sonnet, the reader's own key, cached in the browser).
 - **Live cross-references** — hover "Figure 3" / "Eq. 1" / "Table 2" to peek, click to
   jump.
 - **Numbered citations**, clickable DOI / arXiv / URL links, a translucent table of

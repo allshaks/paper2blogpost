@@ -80,9 +80,102 @@ PERSONA = ("You are the reading-companion chat for a friendly blog-post version 
            "unicode-art or plain-text math.")
 
 
+# The app icon ("math to prose"), 180 px PNG — served as /apple-touch-icon.png and the
+# favicon, so Safari's "Add to Dock" and browser tabs get it. Regenerate with
+# `python assets/icon/make_icon.py --b64` after changing the design.
+ICON_PNG_B64 = (
+    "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"
+)
+
+
 INDEX_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Your paper blog-posts</title>
+<link rel="icon" type="image/png" href="/apple-touch-icon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root{{
     --bg:#faf8f4; --surface:#fffdf9; --ink:#23201b; --ink-soft:#5c5548; --ink-faint:#8f887b;
@@ -105,6 +198,13 @@ INDEX_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
     font-size:44px; line-height:1.08; letter-spacing:-.015em; margin:0 0 14px; font-weight:600}}
   .sub{{color:var(--ink-soft); font-size:18px; margin:0 0 42px; max-width:36em}}
   .grid{{display:flex; flex-direction:column; gap:12px}}
+  .sortbar{{display:flex; justify-content:flex-end; align-items:center; gap:8px; margin:0 0 14px;
+    font-size:13px; color:var(--ink-faint)}}
+  .sortbar select, .sortbar button{{font:inherit; font-size:13px; color:var(--ink); background:var(--surface);
+    border:1px solid var(--rule); border-radius:9px; padding:5px 10px; cursor:pointer}}
+  .sortbar select:hover, .sortbar button:hover{{border-color:var(--accent)}}
+  a.post .sortval{{font-size:12px; color:var(--accent); margin-top:5px; font-weight:600; letter-spacing:.01em}}
+  a.post .sortval:empty{{display:none}}
   a.post{{display:flex; align-items:center; gap:18px; text-decoration:none; color:inherit;
     background:var(--surface); border:1px solid var(--rule); border-radius:16px;
     padding:20px 22px; box-shadow:var(--shadow); transition:transform .16s ease, border-color .16s ease}}
@@ -129,30 +229,257 @@ INDEX_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
   <h1>Paper blog-posts</h1>
   <p class="sub">Friendly, readable versions of the papers you've converted — each one can chat about its own
   paper, grounded in the full text. Pick one to dive in.</p>
+  <div class="sortbar"><label for="sort-by">Sort by</label>
+    <select id="sort-by">
+      <option value="created">Date created</option>
+      <option value="modified">Date modified</option>
+      <option value="first">First author</option>
+      <option value="last">Last author</option>
+      <option value="title">Paper title</option>
+      <option value="pub">Publication date</option>
+    </select>
+    <button id="sort-dir" type="button"></button></div>
   <div class="grid">{rows}</div>
   <footer>{count} · served locally from <code>{root}</code> · built with the <b>paper2blogpost</b> skill</footer>
 </div>
+<script>{script}</script>
 </body></html>"""
 
+# The menu's sort control. Cards carry their sort keys as data-* attributes; sorting is
+# client-side and the choice is remembered in localStorage. Posts missing a key (an unknown
+# last author or publication date) always go last, whichever the direction.
+INDEX_JS = r"""
+(function(){
+  var grid = document.querySelector('.grid'), sel = document.getElementById('sort-by'),
+      dirBtn = document.getElementById('sort-dir');
+  var cards = [].slice.call(grid.querySelectorAll('a.post'));
+  if (!cards.length) { document.querySelector('.sortbar').style.display = 'none'; return; }
+  var KEYS = {
+    created:  {num: true,  desc: true,  show: function(c){ return 'Created ' + day(c.dataset.created); }},
+    modified: {num: true,  desc: true,  show: function(c){ return 'Modified ' + day(c.dataset.modified); }},
+    first:    {num: false, desc: false, show: function(c){ return c.dataset.first ? 'First author: ' + c.dataset.first : 'First author unknown'; }},
+    last:     {num: false, desc: false, show: function(c){ return c.dataset.last ? 'Last author: ' + c.dataset.last : 'Last author unknown'; }},
+    title:    {num: false, desc: false, show: function(){ return ''; }},
+    pub:      {num: false, desc: true,  show: function(c){ return c.dataset.pub ? 'Published ' + c.dataset.publabel : 'Publication date unknown'; }}
+  };
+  var coll = new Intl.Collator(undefined, {sensitivity: 'base', numeric: true});
+  function day(ts){ return +ts ? new Date(ts * 1000).toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'}) : '?'; }
+  function val(c, key){ var v = c.dataset[key] || ''; return KEYS[key].num ? (+v || 0) : v; }
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem('p2b-menu-sort')) || {}; } catch (e) {}
+  var key = KEYS[saved.key] ? saved.key : 'created';
+  var desc = typeof saved.desc === 'boolean' ? saved.desc : KEYS[key].desc;
+  function apply(){
+    var k = KEYS[key];
+    sel.value = key;
+    dirBtn.textContent = k.num || key === 'pub' ? (desc ? 'Newest first' : 'Oldest first') : (desc ? 'Z \u2192 A' : 'A \u2192 Z');
+    cards.sort(function(a, b){
+      var x = val(a, key), y = val(b, key);
+      if (!x !== !y) return x ? -1 : 1;                       // missing values last, either direction
+      var r = !x ? 0 : k.num ? x - y : coll.compare(x, y);
+      if (desc) r = -r;
+      return r || coll.compare(a.dataset.title, b.dataset.title);
+    });
+    cards.forEach(function(c){ grid.appendChild(c); c.querySelector('.sortval').textContent = k.show(c); });
+    try { localStorage.setItem('p2b-menu-sort', JSON.stringify({key: key, desc: desc})); } catch (e) {}
+  }
+  sel.onchange = function(){ key = sel.value; desc = KEYS[key].desc; apply(); };
+  dirBtn.onclick = function(){ desc = !desc; apply(); };
+  apply();
+})();
+"""
 
-def authors_from_meta(meta_html):
-    """Pull the author list out of a post's hero meta line, for the menu byline. The
-    citation link holds "Authors, <em>Title</em>, Venue", so the authors are the text inside
-    the first <a> up to the title — an <em>/<i>, or (when there's no italic) a quoted title.
-    Long lists collapse to "First, Second, Third et al." Returns None if nothing usable."""
+
+_TITLE_START = re.compile(r'<(?:em|i)\b|[“‘"]', re.I)
+
+
+def _split_citation(meta_html):
+    """Split a post's hero meta line ("Authors, <em>Title</em>, Venue") into (authors part,
+    rest after the title start). The citation usually sits inside a link, but some posts put
+    it in plain text and link only the arXiv id — so use the first link that contains a
+    title (an <em>/<i> or an opening quote), else the whole line."""
+    links = re.findall(r'<a\b[^>]*>(.*?)</a>', meta_html, re.S | re.I)
+    seg = next((l for l in links if _TITLE_START.search(l)), meta_html)
+    m = re.search(r'<(?:em|i)\b', seg, re.I) or re.search(r'[“‘"]', seg)
+    return (seg[:m.start()], seg[m.start():]) if m else (seg, "")
+
+
+def authors_list(meta_html):
+    """(names, complete) from a post's meta line. `complete` is False when the line
+    abbreviates with "et al." — then the true last author is unknown."""
+    if not meta_html:
+        return [], True
+    head, _ = _split_citation(meta_html)
+    txt = html.unescape(re.sub(r'<[^>]+>', '', head))
+    txt = re.sub(r'\([^)]*\)', ' ', txt)                 # "(2025)", "(Goodfire; senior …)"
+    txt = re.sub(r'^\s*[A-Za-z ]{1,40}:\s*', '', txt)    # a lead-in like "Original paper:"
+    complete = not re.search(r'\bet al\b', txt, re.I)
+    txt = re.sub(r'\bet al\.?', ' ', txt, flags=re.I)
+    names = [n.strip() for n in re.split(r'\s*(?:,|;|&|·|\band\b)\s*', txt)]
+    names = [n for n in names if re.search(r'[^\W\d_]{2}', n)]
+    return names, complete
+
+
+def surname(name):
+    """Family name for sorting/display: the last word, keeping lowercase particles in front
+    ("van den Hengel") and dropping suffixes ("Jr.")."""
+    words = [w for w in name.split() if not re.fullmatch(r'(?i)jr\.?|sr\.?|ii|iii|iv', w)]
+    if not words:
+        return ''
+    i = len(words) - 1
+    while i > 0 and re.fullmatch(r'van|von|der|den|de|del|della|di|da|du|la|le|dos|ten|ter', words[i-1]):
+        i -= 1
+    return ' '.join(words[i:])
+
+
+_MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+
+def published_of(meta_html):
+    """The paper's publication date as a sortable string, from the meta line: "YYYY-MM"
+    from an arXiv id (its first-submission month — one rule for every post), else "YYYY"
+    from a year written after the title (journal, venue). None if neither is there."""
     if not meta_html:
         return None
-    a = re.search(r'<a\b[^>]*>(.*?)</a>', meta_html, re.S | re.I)
-    inner = a.group(1) if a else meta_html
-    head = re.split(r'<(?:em|i)\b', inner, 1)[0]
-    if head == inner:                                    # no italic title — cut at an opening quote
-        head = re.split(r'[“‘"]', inner, 1)[0]
-    txt = html.unescape(re.sub(r'<[^>]+>', '', head))    # strip tags/links, decode entities
-    txt = re.sub(r'\s+', ' ', txt).strip().rstrip(' ,;·—–-').strip()
-    if not txt:
+    m = (re.search(r'arxiv\.org/(?:abs|pdf)/(\d{2})(\d{2})\.\d{4,5}', meta_html, re.I)
+         or re.search(r'arXiv:\s?(\d{2})(\d{2})\.\d{4,5}', meta_html, re.I))
+    if m and 1 <= int(m.group(2)) <= 12:
+        return f"20{m.group(1)}-{m.group(2)}"
+    _, rest = _split_citation(meta_html)
+    rest = re.sub(r'<[^>]+>|https?://\S+|arXiv:\s?\S+', ' ', rest or meta_html)
+    years = re.findall(r'\b(19[5-9]\d|20\d\d)\b', rest)
+    return years[0] if years else None
+
+
+def published_label(pub):
+    if not pub:
         return None
-    names = [n.strip() for n in re.split(r'\s*(?:,|;|&|·| and )\s*', txt) if n.strip()]
-    return ', '.join(names[:3]) + ' et al.' if len(names) > 3 else txt
+    if len(pub) >= 7:
+        return f"{_MONTHS[int(pub[5:7]) - 1]} {pub[:4]}"
+    return pub
+
+
+# ---- menu sorting: per-post facts (cached), and a content-based "modified" date ----
+# `index.html`'s mtime can't be the modified date: `assemble.py --upgrade` rewrites every
+# post when the template changes. So the server fingerprints the post's CONTENT (title, dek,
+# citation, article — tags stripped, so re-skins and auto-added links don't count) and keeps
+# {hash, modified} per post in <root>/.menu-dates.json; `modified` only moves when the
+# fingerprint does. First sighting seeds it from the newest file in build/ or figures/.
+_CONTENT_RES = [r"<title>(.*?)</title>", r'<p[^>]*class="dek"[^>]*>(.*?)</p>',
+                r'<div[^>]*class="meta"[^>]*>(.*?)</div>\s*</header>',
+                r'</header>(.*?)<section[^>]*id="references"']
+_info_cache = {}                      # index path -> ((mtime_ns, size), info dict)
+_dates_lock = threading.Lock()
+
+
+def _content_hash(txt):
+    import hashlib
+    parts = []
+    for pat in _CONTENT_RES:
+        m = re.search(pat, txt, re.I | re.S)
+        # tags → nothing and ALL whitespace dropped: wrapping "Figure 3," in a link must
+        # not read as an edit (a space-for-tag would turn it into "Figure 3 ,")
+        parts.append(re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", m.group(1))) if m else "")
+    return hashlib.sha1("\x00".join(parts).encode()).hexdigest()
+
+
+def _created(post_dir):
+    st = post_dir.stat()
+    return int(getattr(st, "st_birthtime", 0) or st.st_mtime)
+
+
+def _seed_modified(post_dir):
+    newest = 0
+    for sub in ("build", "figures"):
+        d = post_dir / sub
+        if d.is_dir():
+            for f in d.rglob("*"):
+                try:
+                    if f.is_file():
+                        newest = max(newest, f.stat().st_mtime)
+                except OSError:
+                    pass
+    return int(newest) or _created(post_dir)
+
+
+def post_info(post_dir):
+    """Everything the menu card needs for one post, re-read only when index.html changes.
+    `build/meta.json` may override what the citation line can't say: "authors" (a full
+    list — e.g. when the line abbreviates with "et al.") and "published" ("YYYY-MM[-DD]")."""
+    idx = post_dir / "index.html"
+    st = idx.stat()
+    try:
+        over_mtime = (post_dir / "build" / "meta.json").stat().st_mtime_ns
+    except OSError:
+        over_mtime = 0
+    key = (st.st_mtime_ns, st.st_size, over_mtime)
+    hit = _info_cache.get(idx)
+    if hit and hit[0] == key:
+        return hit[1]
+    txt = idx.read_text(errors="ignore")
+    def clean(m):
+        return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", m.group(1)))).strip() if m else None
+    head = txt[:60000]
+    meta_m = re.search(r'<div[^>]*class="meta"[^>]*>(.*?)</div>\s*</header>', head, re.I | re.S)
+    meta_html = meta_m.group(1) if meta_m else ""
+    names, complete = authors_list(meta_html)
+    pub = published_of(meta_html)
+    try:
+        over = json.loads((post_dir / "build" / "meta.json").read_text())
+    except Exception:
+        over = {}
+    if isinstance(over.get("authors"), list) and over["authors"]:
+        names, complete = [str(n) for n in over["authors"]], True
+    if isinstance(over.get("published"), str) and re.match(r"\d{4}(-\d\d)?", over["published"]):
+        pub = over["published"][:7]
+    if names and len(names) <= 3 and complete:
+        byline = ', '.join(names[:-1]) + (' & ' if len(names) > 1 else '') + names[-1]
+    else:
+        byline = ', '.join(names[:3]) + ' et al.' if names else None
+    info = {
+        "title": clean(re.search(r"<title>(.*?)</title>", head, re.I | re.S)),
+        "dek": clean(re.search(r'<p[^>]*class="dek"[^>]*>(.*?)</p>', head, re.I | re.S)),
+        "concise": bool(re.search(r'<body[^>]*\bclass="[^"]*\bconcise\b', head, re.I)),
+        "authors": byline,
+        "first": surname(names[0]) if names else "",
+        "last": surname(names[-1]) if names and complete else "",
+        "pub": pub or "",
+        "pub_label": published_label(pub) or "",
+        "hash": _content_hash(txt),
+        "mtime": int(st.st_mtime),
+    }
+    _info_cache[idx] = (key, info)
+    return info
+
+
+def modified_dates(root, infos):
+    """{post name: modified epoch}, updating <root>/.menu-dates.json when a post's content
+    fingerprint has changed since last seen (then it was modified at its index.html mtime)."""
+    path = root / ".menu-dates.json"
+    with _dates_lock:
+        try:
+            store = json.loads(path.read_text())
+        except Exception:
+            store = {}
+        changed = False
+        for name, info in infos.items():
+            rec = store.get(name)
+            if not rec:
+                rec = {"hash": info["hash"], "modified": _seed_modified(root / name)}
+            elif rec.get("hash") != info["hash"]:
+                rec = {"hash": info["hash"], "modified": info["mtime"]}
+            else:
+                continue
+            store[name] = rec
+            changed = True
+        if changed:
+            try:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(store, indent=1, sort_keys=True))
+                tmp.replace(path)
+            except OSError:
+                pass
+        return {n: store[n]["modified"] for n in infos}
 
 
 class Ctx:
@@ -203,6 +530,7 @@ class Ctx:
                 last = next((m["text"] for m in reversed(msgs) if m["role"] == "assistant"), "")
                 out.append({"id": t["id"], "title": t.get("title", "") or "New chat",
                             "kind": t.get("kind", "chat"), "anchor": t.get("anchor"),
+                            "highlight": t.get("highlight", True),
                             "count": len(msgs), "updated": t.get("updated", 0),
                             "last": last[:90]})
             return out
@@ -265,6 +593,29 @@ class Ctx:
             self.rewrites[rid] = rec
             self.rewrites_path.write_text(json.dumps(self.rewrites, indent=2))
             return rec
+
+    # ---- removing a highlight (hover popup → "Remove highlight") ----
+    def unhighlight(self, kind, hid, thread=None):
+        """Remove one highlight. A definition or rewrite is deleted outright (it only exists
+        as that highlight). A chat keeps its conversation — only its passage highlight is
+        switched off (`highlight: false`), so it stays in History and can still jump to the
+        passage. `thread` is the chat a rewrite mark also carried, switched off with it."""
+        with self.lock:
+            found = False
+            if kind == "def" and hid in self.definitions:
+                del self.definitions[hid]
+                self.defs_path.write_text(json.dumps(self.definitions, indent=2))
+                found = True
+            elif kind == "rw" and hid in self.rewrites:
+                del self.rewrites[hid]
+                self.rewrites_path.write_text(json.dumps(self.rewrites, indent=2))
+                found = True
+            tid = hid if kind == "thread" else thread
+            if tid and tid in self.threads:
+                self.threads[tid]["highlight"] = False
+                self._persist()
+                found = True
+            return found
 
     def save_turn(self, tid, session_id, anchor, kind, user_msg, assistant_msg, settings=None):
         # Stamp with wall-clock time, not an in-process counter: the counter resets to 0
@@ -647,6 +998,16 @@ class Handler(SimpleHTTPRequestHandler):
 
     # ---- routes ----
     def do_GET(self):
+        if urlsplit(self.path).path in ("/apple-touch-icon.png", "/apple-touch-icon-precomposed.png",
+                                        "/favicon.ico", "/favicon.png"):
+            import base64
+            data = base64.b64decode("".join(ICON_PNG_B64))
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "max-age=86400")
+            self.end_headers()
+            return self.wfile.write(data)
         post_dir, endpoint = self._chat_route()
         if endpoint is not None:
             if endpoint == "ping":
@@ -675,10 +1036,19 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         post_dir, endpoint = self._chat_route()
-        if endpoint in ("send", "define", "rewrite"):
+        if endpoint in ("send", "define", "rewrite", "unhighlight"):
             if post_dir is None:
                 return self._json({"error": "unknown post"}, 404)
             ctx = get_ctx(post_dir)
+            if endpoint == "unhighlight":
+                try:
+                    data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                except Exception:
+                    return self._json({"error": "bad request"}, 400)
+                if data.get("kind") not in ("def", "rw", "thread") or not data.get("id"):
+                    return self._json({"error": "need kind (def|rw|thread) and id"}, 400)
+                ok = ctx.unhighlight(data["kind"], str(data["id"]), data.get("thread"))
+                return self._json({"ok": ok}, 200 if ok else 404)
             if endpoint == "send":
                 return self._chat(ctx)
             return self._define(ctx) if endpoint == "define" else self._rewrite(ctx)
@@ -687,50 +1057,46 @@ class Handler(SimpleHTTPRequestHandler):
     # ---- landing page: list every post under the root ----
     def _serve_index(self):
         root = SERVER["root"]
-        posts = []
+        infos = {}
         for child in sorted(root.iterdir(), key=lambda c: c.name.lower()):
-            idx = child / "index.html"
-            if child.is_dir() and idx.exists():
-                title, dek, concise, authors = self._meta_of(idx)
-                posts.append((child.name, title or child.name, dek, concise, authors))
+            if child.is_dir() and (child / "index.html").exists():
+                try:
+                    infos[child.name] = post_info(child)
+                except Exception:
+                    infos[child.name] = {"title": None, "dek": None, "concise": False, "authors": None,
+                                         "first": "", "last": "", "pub": "", "pub_label": "",
+                                         "hash": "", "mtime": 0}
+        modified = modified_dates(root, infos)
         cards = []
-        for name, title, dek, concise, authors in posts:
-            badge = '<span class="badge">Summary</span>' if concise else ''
-            authors_html = f'<div class="authors">{html.escape(authors)}</div>' if authors else ''
-            dek_html = f'<div class="dek">{html.escape(dek)}</div>' if dek else ''
+        for name, i in infos.items():
+            title = i["title"] or name
+            esc = lambda v: html.escape(str(v), quote=True)
+            badge = '<span class="badge">Summary</span>' if i["concise"] else ''
+            authors_html = f'<div class="authors">{esc(i["authors"])}</div>' if i["authors"] else ''
+            dek_html = f'<div class="dek">{esc(i["dek"])}</div>' if i["dek"] else ''
+            try:
+                created = _created(root / name)
+            except OSError:
+                created = 0
             cards.append(
-                f'<a class="post" href="/{html.escape(name)}/">'
-                f'<div class="body"><div class="t">{html.escape(title)}{badge}</div>'
-                f'{authors_html}{dek_html}</div>'
+                f'<a class="post" href="/{esc(name)}/" data-created="{created}" '
+                f'data-modified="{modified.get(name, 0)}" data-first="{esc(i["first"])}" '
+                f'data-last="{esc(i["last"])}" data-title="{esc(title)}" data-pub="{esc(i["pub"])}" '
+                f'data-publabel="{esc(i["pub_label"])}">'
+                f'<div class="body"><div class="t">{esc(title)}{badge}</div>'
+                f'{authors_html}{dek_html}<div class="sortval"></div></div>'
                 f'<span class="go">&rarr;</span></a>'
             )
         rows = "\n".join(cards) or ('<div class="empty">No posts here yet — build one with the '
                                     'paper2blogpost skill; it lands in this folder automatically.</div>')
-        count = f"{len(posts)} post" + ("" if len(posts) == 1 else "s")
-        body = INDEX_HTML.format(rows=rows, root=html.escape(str(root)), count=count).encode()
+        count = f"{len(infos)} post" + ("" if len(infos) == 1 else "s")
+        body = INDEX_HTML.format(rows=rows, root=html.escape(str(root)), count=count,
+                                 script=INDEX_JS).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
-
-    @staticmethod
-    def _meta_of(index_path):
-        """(title, dek, is_concise, authors) for a post's index.html — for the landing-page
-        cards. Reads a bounded prefix: <title> is near the top and the hero (.dek/.meta) sits
-        just after the inlined CSS, so ~60 KB comfortably covers them even for a big post."""
-        try:
-            txt = index_path.read_text(errors="ignore")[:60000]
-        except Exception:
-            return (None, None, False, None)
-        def clean(m):
-            return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", m.group(1))).strip() if m else None
-        title = clean(re.search(r"<title>(.*?)</title>", txt, re.I | re.S))
-        dek = clean(re.search(r'<p[^>]*class="dek"[^>]*>(.*?)</p>', txt, re.I | re.S))
-        concise = bool(re.search(r'<body[^>]*\bclass="[^"]*\bconcise\b', txt, re.I))
-        meta = re.search(r'<div[^>]*class="meta"[^>]*>(.*?)</div>\s*</header>', txt, re.I | re.S)
-        authors = authors_from_meta(meta.group(1)) if meta else None
-        return (title, dek, concise, authors)
 
     def _chat(self, ctx):
         try:

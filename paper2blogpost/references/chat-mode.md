@@ -12,7 +12,16 @@ to the post; a plain or shared copy stays a clean static read.
   1. serves a folder of posts — by default the **central store**
      `~/.paper2blogpost/posts/` that the skill builds every post into; the landing page
      at `/` is a designed **menu** (warm cards with each post's title, dek, and a
-     "Summary" badge for concise posts) and each post is served at `/<post-name>/` (it
+     "Summary" badge for concise posts) with a **Sort by** control — date created, date
+     modified, first/last author surname, paper title, or publication date, either
+     direction, remembered per browser. Created = the post folder's birth time; modified
+     = when the post's *content* last changed (the server fingerprints title, dek, citation
+     and article text, tags stripped, and keeps `{hash, modified}` per post in
+     `<root>/.menu-dates.json`, so `--upgrade` re-skins don't count; first sighting seeds
+     from the newest file in `build/`/`figures/`). Authors and publication date are parsed
+     from the hero citation line (`YYYY-MM` from an arXiv id, else the year after the
+     title); `build/meta.json` may override them with `"authors": [...]` (full list, when
+     the line says "et al.") and `"published": "YYYY-MM"`. Each post is served at `/<post-name>/` (it
      also accepts a single post folder directly). Every post carries a **"← Posts"** link
      (top-right controls, shown only when served) to get back to that menu, and
   2. bridges each post's in-page chat to the user's **`claude` CLI** (their Claude
@@ -103,6 +112,12 @@ command from a `systemd --user` service or a login script instead.
   **Hovering** a highlight pops a one-line informal summary of that thread (+ a "Bottom
   line:" sentence if it reached a conclusion) — Haiku-generated, cached per thread via
   `GET …/__chat/summary/{tid}`.
+  **Removing a highlight**: every highlight's hover popup (chat, definition, rewrite) has a
+  **Remove highlight** button → `POST …/__chat/unhighlight {kind: def|rw|thread, id[, thread]}`.
+  A definition or rewrite is deleted (it exists only as that highlight); a chat keeps its
+  conversation in History — only its passage highlight is switched off (`highlight: false`
+  on the thread, so it isn't redrawn on load, and its backlink bar just scrolls + flashes
+  the passage). Removing a rewrite that a chat rides on switches that chat's highlight off too.
 - **Live activity status** — while the agent works, a pill shows what it's doing
   right now (💭 Thinking · 🌐 Searching the web *"query"* · 📑 Reading the results ·
   📖 Reading · ⌘ Running a command · …), not just a spinner. The server taps

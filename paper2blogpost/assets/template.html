@@ -485,7 +485,13 @@ body.chat-resizing{cursor:ew-resize; user-select:none}
 #rwpop .rw-text{color:var(--ink); margin-bottom:9px}
 #rwpop .rw-text mjx-container{max-width:100%; overflow-x:auto; overflow-y:hidden}
 #rwpop .rw-text mjx-container[display="true"]{margin:.45em 0 !important}
-#rwpop .rw-foot{font-size:11.5px; color:var(--ink-faint); border-top:1px solid var(--rule); padding-top:8px}
+#rwpop .rw-foot{font-size:11.5px; color:var(--ink-faint); border-top:1px solid var(--rule); padding-top:8px;
+  display:flex; gap:10px; align-items:baseline}
+/* "Remove highlight" — a quiet text button in each highlight's hover popup */
+.hl-remove{background:none; border:0; padding:0; margin-left:auto; font:inherit; font-size:11.5px; font-weight:600;
+  color:var(--ink-faint); cursor:pointer; white-space:nowrap}
+.hl-remove:hover{color:var(--accent); text-decoration:underline}
+#threadpop .tp-foot{display:flex; margin-top:8px; padding-top:7px; border-top:1px solid var(--rule)}
 #rwpop .rw-loading{display:flex; align-items:center; gap:8px; color:var(--ink-soft); font-style:italic}
 #rwpop .rw-loading .rw-tx{white-space:nowrap}
 #rwpop .ph-dots{display:inline-flex; gap:3px}
@@ -665,17 +671,42 @@ if (matchMedia('(prefers-reduced-motion: no-preference)').matches){
 }
 
 /* =========================================================================
-   Reference popups — lazy, on-demand summaries via Claude Haiku.
+   Reference popups — lazy, on-demand summaries via Claude Sonnet.
    We DON'T ship a summary for every reference (a paper can cite 90+ works, and
    most go unread). Instead, hovering a citation shows the bibliographic line and
    a "What is it about?" button; clicking it generates a colloquial summary on
-   the spot with Haiku and caches it in the browser, so it's instant ever after.
+   the spot with Sonnet and caches it in the browser, so it's instant ever after.
    ========================================================================= */
 const PAPER = window.__PAPER__ || {title:'this paper', id:'paper'};
-// Haiku 5.5: the current Haiku (and ~10x cheaper than 4.5 on the reader's key). It thinks by
-// default, and thinking tokens count toward max_tokens — pointless for a two-line summary and
-// it could truncate one — so the requests below send thinking:{type:'disabled'}.
-const HAIKU_MODEL = 'claude-haiku-5-5';
+// Sonnet 5.5, the current Sonnet. It rejects thinking:{type:'disabled'} (400), so the requests
+// leave thinking at its adaptive default and keep it brief with effort 'low'; thinking tokens
+// count toward max_tokens, hence the roomy caps (only what's generated is billed).
+// Refusals: opt into server-side fallbacks ('default' routes by refusal category) — and if a
+// key/account rejects that beta, the call retries once without it.
+const POPUP_MODEL = 'claude-sonnet-5-5';
+const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+async function callClaude(key, body){
+  const send = async (withFallback) => {
+    const headers = { 'content-type':'application/json', 'x-api-key':key, 'anthropic-version':'2023-06-01',
+      'anthropic-dangerous-direct-browser-access':'true' };
+    if (withFallback) headers['anthropic-beta'] = FALLBACK_BETA;
+    return fetch('https://api.anthropic.com/v1/messages', { method:'POST', headers,
+      body: JSON.stringify(withFallback ? {...body, fallbacks:'default'} : body) });
+  };
+  let res = await send(true);
+  if (res.status === 400){
+    let j = null; try { j = await res.clone().json(); } catch {}
+    if (/fallback|beta/i.test(j?.error?.message || '')) res = await send(false);
+  }
+  if (!res.ok){
+    let msg = `API error (${res.status})`;
+    try { const j = await res.json(); if (j.error?.message) msg = j.error.message; } catch {}
+    throw {message: msg};
+  }
+  const data = await res.json();
+  if (data.stop_reason === 'refusal') throw {message: 'Claude declined to answer this one.'};
+  return data;
+}
 const KEY_LS = 'p2b-anthropic-key';
 function ctxHash(s){ s=s||''; let h=0; for(let i=0;i<s.length;i++){ h=(h*31+s.charCodeAt(i))|0; } return (h>>>0).toString(36); }
 // Two-level cache. The SUMMARY ("what is it about") is a property of the *reference*, so
@@ -741,10 +772,10 @@ document.querySelectorAll('#references li[id^="ref-"]').forEach(li => {
 async function generateSummary(ref){
   const key = getKey();
   if (!key) throw {needKey:true};
-  // Haiku alone often doesn't know a specific cited paper and (correctly) refuses
+  // A model alone often doesn't know a specific cited paper and (correctly) refuses
   // to guess. So we GROUND it: give it the web_search tool and tell it to look the
-  // work up first, then summarize what it actually finds. web_search_20250305 is
-  // the variant that works on Haiku (the _20260209 dynamic-filter one is Opus/Sonnet).
+  // work up first, then summarize what it actually finds. web_search_20260318 is the
+  // current (dynamic-filtering) variant for Claude 4.6+ models.
   const prompt =
     `A reader is going through a super-casual, friendly blog-style retelling of the paper ` +
     `"${PAPER.title}". They clicked "What is it about?" on this citation:\n\n` +
@@ -761,28 +792,15 @@ async function generateSummary(ref){
     `passage above, not a guess about the whole paper.>\n` +
     `Keep it tight and human. Base the summary on the search; if nothing turns up, say so briefly ` +
     `instead of inventing.`;
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method:'POST',
-    headers:{
-      'content-type':'application/json',
-      'x-api-key':key,
-      'anthropic-version':'2023-06-01',
-      'anthropic-dangerous-direct-browser-access':'true'
-    },
-    body: JSON.stringify({
-      model: HAIKU_MODEL,
-      max_tokens: 900,
-      thinking: {type:'disabled'},
-      tools: [{type:'web_search_20250305', name:'web_search', max_uses:4}],
-      messages:[{role:'user', content:prompt}]
-    })
-  });
-  if (!res.ok){
-    let msg = `API error (${res.status})`;
-    try { const j = await res.json(); if (j.error?.message) msg = j.error.message; } catch {}
-    throw {message: msg};
+  const messages = [{role:'user', content:prompt}];
+  const body = { model: POPUP_MODEL, max_tokens: 4000, output_config:{effort:'low'},
+    tools: [{type:'web_search_20260318', name:'web_search', max_uses:4}], messages };
+  let data = await callClaude(key, body);
+  // A long server-side search loop can stop with pause_turn: send the turn back to resume it.
+  for (let i = 0; i < 3 && data.stop_reason === 'pause_turn'; i++){
+    messages.push({role:'assistant', content:data.content});
+    data = await callClaude(key, body);
   }
-  const data = await res.json();
   // The response interleaves server_tool_use / web_search_tool_result blocks with
   // text blocks; we only want the text blocks, concatenated.
   const raw = (data.content||[]).filter(b=>b.type==='text').map(b=>b.text||'').join('').trim();
@@ -807,16 +825,8 @@ async function generateRelevance(ref, summary){
     `\nHere is the EXACT passage that cites it:\n"${ref.context||''}"\n\n` +
     `Reply with ONE short, casual sentence on why THIS passage reaches for that work — grounded ` +
     `in the passage above, not a guess about the whole paper. Just the sentence: no label, no preamble.`;
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method:'POST',
-    headers:{ 'content-type':'application/json', 'x-api-key':key, 'anthropic-version':'2023-06-01',
-      'anthropic-dangerous-direct-browser-access':'true' },
-    body: JSON.stringify({ model:HAIKU_MODEL, max_tokens:200, thinking:{type:'disabled'}, messages:[{role:'user', content:prompt}] })
-  });
-  if (!res.ok){ let msg=`API error (${res.status})`;
-    try { const j = await res.json(); if (j.error?.message) msg = j.error.message; } catch {}
-    throw {message: msg}; }
-  const data = await res.json();
+  const data = await callClaude(key, { model:POPUP_MODEL, max_tokens:1500, output_config:{effort:'low'},
+    messages:[{role:'user', content:prompt}] });
   const raw = (data.content||[]).filter(b=>b.type==='text').map(b=>b.text||'').join('').trim();
   return raw.replace(/\*\*/g,'').replace(/^\s*RELEVANCE:\s*/i,'').trim();
 }
@@ -830,7 +840,7 @@ function bodyHtml(d){
 }
 function keyFormHtml(){
   return `<div class="rp-key">
-    <div class="rp-keyhint">Summaries are generated on demand by Claude Haiku, which searches the web to get the facts right. Paste your Anthropic API key (kept only in this browser):</div>
+    <div class="rp-keyhint">Summaries are generated on demand by Claude Sonnet, which searches the web to get the facts right. Paste your Anthropic API key (kept only in this browser):</div>
     <input type="password" class="rp-keyinput" placeholder="sk-ant-..." autocomplete="off">
     <button class="rp-btn rp-keysave" style="margin-top:8px">Save &amp; summarize</button>
   </div>`;
@@ -919,7 +929,7 @@ function renderPop(ref){
     // first encounter with this reference → need a key, then the full grounded summary (web search)
     if (!getKey()){ keyForm(); return; }
     body.classList.add('open'); btn.disabled = true;
-    body.innerHTML = `<span class="rp-spin"></span>Asking Haiku…`;
+    body.innerHTML = `<span class="rp-spin"></span>Asking Sonnet…`;
     try { const d = await generateSummary(ref); storeSummary(ref, d); reveal(d); }
     catch(err){
       btn.disabled = false;
@@ -952,7 +962,7 @@ function place(popEl, target){
   popEl.style.visibility='visible';
 }
 
-// The prose around a citation — fed to Haiku so "Why it's here" reflects THIS spot,
+// The prose around a citation — fed to Sonnet so "Why it's here" reflects THIS spot,
 // not a guess about the whole paper. Windowed to keep it focused if the block is long.
 function localContext(el){
   const block = el.closest('p, li, figcaption, .callout, .table-cap, blockquote') || el.parentElement;
@@ -1453,6 +1463,9 @@ xpop.addEventListener('mouseleave', hideX);
     if(anchor.eqId){ const el=document.getElementById(anchor.eqId);
       if(el){ el.scrollIntoView({behavior:'smooth', block:'center'}); flashEl(el); } return; }
     let m=document.querySelector('[data-thread="'+tid+'"]');   // q-highlight OR a rewrite mark that owns this thread
+    if(!m && hiddenThreads.has(tid)){                         // highlight removed: scroll + flash, don't redraw
+      const r=rangeForAnchor(anchor); let el=r&&r.startContainer; el=el&&(el.nodeType===1?el:el.parentElement);
+      if(el){ el.scrollIntoView({behavior:'smooth', block:'center'}); flashEl(el); } return; }
     if(!m){ applyAnchor(anchor, 'q-highlight', {thread: tid}); m=document.querySelector('[data-thread="'+tid+'"]'); }
     if(m){ m.scrollIntoView({behavior:'smooth', block:'center'}); flashEl(m); }
   }
@@ -1477,6 +1490,7 @@ xpop.addEventListener('mouseleave', hideX);
   async function loadAnchors(){
     try{ const l=await fetch('__chat/threads').then(r=>r.json());
       l.forEach(t=>{ if(!(t.anchor && t.anchor.sectionId)) return;
+        if(t.highlight===false){ hiddenThreads.add(t.id); return; }
         const rw=markForAnchor(t.anchor, '.rw-highlight');
         if(rw){ rw.dataset.thread=t.id; return; }
         applyAnchor(t.anchor, 'q-highlight', {thread: t.id}); }); }catch{}
@@ -1525,6 +1539,21 @@ xpop.addEventListener('mouseleave', hideX);
     }
     return false;
   }
+  // ---- removing highlights (each hover popup has a "Remove highlight" button) ----
+  // Chats whose passage highlight was switched off: they stay in History, unhighlighted.
+  const hiddenThreads = new Set();
+  const REMOVE_BTN = '<button class="hl-remove" type="button" title="Remove this highlight from the page">Remove highlight</button>';
+  function removeHighlight(kind, id, thread){
+    fetch('__chat/unhighlight', {method:'POST', headers:{'content-type':'application/json'},
+      body: JSON.stringify({kind, id, thread: thread||null})}).catch(()=>{});
+  }
+  function unwrapMarks(sel, cls, key){
+    document.querySelectorAll(sel).forEach(m=>{
+      if(m.tagName!=='MARK'){ m.classList.remove(cls,'pending'); delete m.dataset[key]; return; }  // an equation block
+      const p=m.parentNode; if(!p) return; while(m.firstChild) p.insertBefore(m.firstChild, m); p.removeChild(m); p.normalize&&p.normalize();
+    });
+  }
+  function unwrapThread(tid){ unwrapMarks('.q-highlight[data-thread="'+tid+'"]', 'q-highlight', 'thread'); }
   function unwrapDef(id){
     document.querySelectorAll('.def-highlight[data-def="'+id+'"]').forEach(m=>{
       // an equation carries the def classes on the block itself — strip them, don't unwrap
@@ -1572,7 +1601,9 @@ xpop.addEventListener('mouseleave', hideX);
       src='<span class="dp-badge">🧠 From general knowledge</span><span class="dp-note">— not defined in this paper</span>';
     }
     defpop.innerHTML='<div class="dp-term">'+mdLite(rec.term||'')+'</div>'
-      +'<div class="dp-def">'+mdLite(rec.definition||'')+'</div><div class="dp-src">'+src+'</div>';
+      +'<div class="dp-def">'+mdLite(rec.definition||'')+'</div><div class="dp-src">'+src+(rec.id?REMOVE_BTN:'')+'</div>';
+    const rm=defpop.querySelector('.hl-remove');
+    if(rm) rm.onclick=()=>{ removeHighlight('def', rec.id); unwrapDef(rec.id); delete defs[rec.id]; hideDefPopup(); };
     const jump=defpop.querySelector('.dp-jump');
     if(jump) jump.onclick=(ev)=>{ ev.preventDefault();
       if(rec.source==='paper'){ jumpToQuote(rec.paper_quote, rec.term); }
@@ -1638,7 +1669,12 @@ xpop.addEventListener('mouseleave', hideX);
     if(!rec) return;
     rwpop.innerHTML='<div class="rw-head">✍️ Clearer version</div>'
       +'<div class="rw-text">'+mdLite(rec.rewrite||'')+'</div>'
-      +'<div class="rw-foot">Click the highlight to start a chat about this passage.</div>';
+      +'<div class="rw-foot"><span>Click the highlight to start a chat about this passage.</span>'+(rec.id?REMOVE_BTN:'')+'</div>';
+    const rm=rwpop.querySelector('.hl-remove');
+    if(rm) rm.onclick=()=>{
+      const tid=mark&&mark.dataset.thread;            // a chat started from this rewrite rides on its mark
+      removeHighlight('rw', rec.id, tid); if(tid) hiddenThreads.add(tid);
+      unwrapRw(rec.id); delete rewrites[rec.id]; hideRwPopup(); };
     placePop(rwpop, mark);
     typesetMath(rwpop).then(()=>{ if(rwpop.classList.contains('show')) placePop(rwpop, mark); });
   }
@@ -1775,14 +1811,17 @@ xpop.addEventListener('mouseleave', hideX);
   async function showThreadPop(mark){
     const tid=mark.dataset.thread; if(!tid) return;
     const my=++tpTok;
-    threadpop.innerHTML='<div class="tp-badge">💬 This chat</div><div class="tp-loading">Summarizing…</div>';
-    placePop(threadpop, mark);
+    const foot='<div class="tp-foot">'+REMOVE_BTN+'</div>';
+    const wire=()=>{ const rm=threadpop.querySelector('.hl-remove'); if(rm) rm.onclick=()=>{
+      removeHighlight('thread', tid); hiddenThreads.add(tid); unwrapThread(tid); hideThreadPop(); }; };
+    threadpop.innerHTML='<div class="tp-badge">💬 This chat</div><div class="tp-loading">Summarizing…</div>'+foot;
+    wire(); placePop(threadpop, mark);
     let d=null; try{ d=await fetch('__chat/summary/'+tid).then(r=>r.json()); }catch{}
     if(my!==tpTok || !threadpop.classList.contains('show')) return;   // superseded or already closed
-    if(!d || (!d.summary && !d.conclusion)){ hideThreadPop(); return; }
+    if(!d || (!d.summary && !d.conclusion)){ threadpop.innerHTML='<div class="tp-badge">💬 This chat</div>'+foot; wire(); placePop(threadpop, mark); return; }
     let html='<div class="tp-badge">💬 This chat</div><div class="tp-summary">'+mdLite(d.summary||'')+'</div>';
     if(d.conclusion) html+='<div class="tp-concl"><b>Bottom line:</b> '+mdLite(d.conclusion)+'</div>';
-    threadpop.innerHTML=html; placePop(threadpop, mark);
+    threadpop.innerHTML=html+foot; wire(); placePop(threadpop, mark);
     typesetMath(threadpop).then(()=>{ if(threadpop.classList.contains('show')) placePop(threadpop, mark); });
   }
   mainEl.addEventListener('mouseover', e=>{
