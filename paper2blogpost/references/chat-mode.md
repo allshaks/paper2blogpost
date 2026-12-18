@@ -204,6 +204,79 @@ command from a `systemd --user` service or a login script instead.
   MathJax's default `1em` display margin to `.35em`; wide equations scroll
   (`overflow-x:auto`) instead of overflowing.
 
+## Widgets: figures and interactive demos in the chat
+
+Any chat model (Claude or GPT) can draw. When the reader asks for a figure, plot, diagram
+or something interactive, or a picture clearly helps, the reply carries one fenced
+` ```widget ` block: an HTML fragment (inline SVG, CSS, `<script>`). The instructions
+(`WIDGET_GUIDE` in `chat-server.py`) are added to the persona **only when the page sends
+`widgets: true`**, so posts built before widgets existed never get a block they would
+show as raw code. Define, Rewrite and the hover summaries never get them.
+
+- **Rendering** (`template.html`, next to `mdLite`): `mdLite` swaps each block for a
+  placeholder ("🎨 Drawing a figure…" while it streams). The source goes in
+  `WIDGET_SRC`, and `mountWidgets` builds the frame once the reply is finished, and for
+  every reply restored from history. The block stays in `threads.json` as text, so a
+  replayed thread lets the model edit its own figure ("make the slider go to 10").
+- **The helper** (`WIDGET_LIB`, preloaded as `window.P2B`): `plot(target, {x, y?, fns,
+  series, points, xlabel, ylabel})`, which draws axes, ticks, a legend and the post's
+  colors and returns `{update}`; and `slider(target, {label, min, max, step, value,
+  oninput})`. Models write `plot(f, range)` instead of placing pixels.
+- **Theme**: the frame gets the page's CSS variables (`--ink`, `--accent`, …), and they
+  are re-sent when the reader toggles dark mode. It sizes itself by `postMessage`.
+
+### Widgets: what the sandbox stops
+
+Model-written code is untrusted: the model reads the paper and, with 🌐 on, the web, and
+either can carry a prompt injection. So the code never runs in the page. It runs inside
+five layers:
+
+1. `<iframe sandbox="allow-scripts">` with **no `allow-same-origin`**. The frame has an
+   opaque origin, so it can't read the page, its `localStorage` (where the reader's
+   Anthropic API key for the reference popups lives) or cookies. It also can't open popups,
+   submit forms, or navigate the top window.
+2. **The frame's CSP**: `default-src 'none'`, inline script/style only, `data:` images,
+   `form-action 'none'`. It blocks `fetch`/XHR, WebSockets, images, fonts, scripts,
+   workers, nested frames with a URL, and prefetch, including to the chat server on
+   127.0.0.1.
+3. **The page's CSP**, `frame-src 'none'` (in the template `<head>`). A sandboxed frame
+   may always navigate *itself* (`location.href = 'https://…?data=…'`, a link `click()`,
+   a meta refresh), and only the *embedding page's* `frame-src` governs that. `srcdoc`
+   frames are exempt, so widgets still load. (The Navigation API is no help here:
+   Chromium doesn't fire `navigate` for this case.)
+4. **WebRTC is removed** before any model code runs. A STUN/TURN server address can carry
+   data, and no CSP directive covers it (`webrtc 'block'` isn't supported). The
+   constructors are defined as `undefined`, non-configurable.
+5. **Trusted Types** (`require-trusted-types-for 'script'; trusted-types default`). A
+   nested `srcdoc` frame would get fresh globals, WebRTC included. So every HTML sink
+   (`srcdoc`, `innerHTML`, `insertAdjacentHTML`, `DOMParser`, `setAttribute`, …) goes
+   through the boot script's `default` policy, which refuses frame markup, and the CSP
+   allows no second policy. `widgetDoc` renames frame-like tags in the model's own markup
+   (`<iframe>` → `<x-iframe>`) and strips `<meta>`/`<base>`.
+
+As a backstop, the page removes a widget frame that loads a second time (an attempted
+navigation).
+
+**Measured** (2026-12-19), with a listener on TCP 8899 and UDP 3478 and headless
+Chromium (Playwright's build, not the browser pane, which blocks unapproved hosts by itself
+and so hides leaks). Each probe ran in the exact wrapper the page generates:
+- Before the fix, four routes leaked: self-navigation by `href`, `replace`, link click and
+  meta refresh. So did WebRTC, both direct and from a nested `srcdoc` frame created via the
+  property, `setAttribute`, `setAttributeNode`, `innerHTML`, `insertAdjacentHTML` or
+  `DOMParser`.
+- After it, none did, `fetch` and images included. A frame in the model's static markup
+  didn't leak either.
+- A normal widget (the `P2B` plot plus `innerHTML`) still works.
+
+**Not verified: Safari / WebKit.** Layers 1–4 are standard. Trusted Types needs a
+recent Safari (without it, layer 5 is skipped and the nested-frame WebRTC route reopens).
+The `frame-src` behaviour for self-navigation should be re-measured there.
+
+**What a widget can still do**: it can show the reader anything, including misleading
+content, a fake "sign in" box, or a wrong plot. It runs in a box under the reply, never
+over the page, and it can't send anything anywhere. It can also use CPU (a busy loop),
+which freezes only that frame in most browsers.
+
 ## Roadmap (not yet built)
 
 Polish: a thread-switcher that's nicer than the list overlay, delete-thread,

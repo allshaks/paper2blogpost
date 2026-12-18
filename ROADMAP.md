@@ -4,6 +4,18 @@ Running log of what's shipped and what's queued, so requested features don't get
 
 ## Shipped
 
+- **Figures and interactive widgets in the chat** (2026-12-19): Claude and GPT can answer
+  with a ` ```widget ` block (HTML/SVG/JS) that the chat draws in a sandboxed frame:
+  scripts only, an opaque origin and a no-network CSP. A preloaded `P2B.plot` /
+  `P2B.slider` helper means models write plot(f, range) instead of placing pixels. Frames
+  follow the page's theme (dark mode too), size themselves, and come back with the
+  thread. The instructions are sent only when the page can draw widgets. Verified:
+  Sonnet and GPT each drew a slider plot. The sandbox has five layers, measured against
+  a local listener in headless Chromium: before the fix, self-navigation and WebRTC
+  (direct, and via nested srcdoc frames) leaked; after it, nothing did. That fix is the
+  page's `frame-src 'none'`, WebRTC constructors removed, and a Trusted Types policy that
+  refuses frame markup. Safari not yet measured. See chat-mode.md, "what the sandbox
+  stops".
 - **OpenAI models in the chat** (2026-12-19): the model picker gains an "OpenAI" group
   (the newest of each GPT family the Codex CLI lists), run through `codex exec` with the
   reader's ChatGPT sign-in: no API key. Grounded by a `chat/AGENTS.md` twin of `CLAUDE.md`;

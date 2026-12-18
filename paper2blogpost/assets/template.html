@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No frame on this page may load a URL. The chat's widget frames are srcdoc (exempt), and
+     a child frame's navigations are checked against THIS policy: without it, a widget could
+     send data out by navigating its own frame (location.href = 'https://…?data=…'). -->
+<meta http-equiv="Content-Security-Policy" content="frame-src 'none'">
 <title>{{TITLE}}</title>
 <!--
   paper2blogpost template. assemble.py fills the double-brace placeholders below
@@ -402,6 +406,13 @@ body.chat-resizing{cursor:ew-resize; user-select:none}
 #chat .msg.user{align-self:flex-end; background:var(--link); color:#fff; border-bottom-right-radius:5px}
 #chat .msg.bot{align-self:flex-start; background:var(--bg-tint); color:var(--ink); border-bottom-left-radius:5px}
 #chat .msg.bot.thinking{color:var(--ink-faint); font-style:italic}
+/* a reply that carries a widget takes the panel's full width */
+#chat .msg.bot:has(.cw){max-width:100%; width:100%}
+#chat .cw{display:block; margin:8px 0; white-space:normal}
+#chat .cw iframe{display:block; width:100%; height:60px; border:1px solid var(--rule);
+  border-radius:10px; background:var(--bg)}
+#chat .cw-pending{font-size:13px; color:var(--ink-faint); font-style:italic;
+  padding:10px 12px; border:1px dashed var(--rule); border-radius:10px}
 /* markdown headings in replies — modest bold block lines, not page-sized headers */
 #chat .msg .md-h{display:block; font-weight:700; line-height:1.35; margin:8px 0 3px}
 #chat .msg .md-h:first-child{margin-top:0}
@@ -1392,7 +1403,8 @@ xpop.addEventListener('mouseleave', hideX);
   }
   const restoreLinks=(s, links)=>s.replace(/@@L(\d+)@@/g,(_,i)=>links[+i]);
   function mdLite(s){
-    const math=[], links=[];
+    const math=[], links=[], widgets=[];
+    s=protectWidgets(s||'', widgets);
     // markdown headings (# … ######) at line start → modest bold block lines. This pass
     // must run BEFORE protectMath: the display-math stash swallows the newlines hugging
     // $$…$$, which would glue a following "## heading" onto the previous line and hide it
@@ -1406,7 +1418,7 @@ xpop.addEventListener('mouseleave', hideX);
     t=t.replace(/`([^`]+)`/g,'<code>$1</code>');
     t=t.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
     t=t.replace(/(^|[^*])\*([^*\n]+)\*/g,'$1<em>$2</em>');
-    return restoreMath(restoreLinks(t, links), math);
+    return restoreWidgets(restoreMath(restoreLinks(t, links), math), widgets);
   }
   // GFM tables: a header line with pipes, a delimiter line (|---|:--:|--:|), then body
   // lines. Leading/trailing pipes optional; `\|` is a literal pipe; :-- / :-: / --: set
@@ -1439,6 +1451,147 @@ xpop.addEventListener('mouseleave', hideX);
     }
     return out.join('\n').replace(/\n*(<div class="md-tw">[\s\S]*?<\/table><\/div>)\n*/g,'$1');
   }
+  /* ---- Chat widgets: figures, plots and small interactive demos drawn by the model ----
+     A reply may carry a fenced ```widget (or ```svg) block of HTML/SVG/JS. It never runs in
+     the page: the source is kept in WIDGET_SRC and mounted (mountWidgets) in an iframe that
+     is sandboxed to scripts only (an opaque origin: no access to this page, its
+     localStorage, cookies or the chat server) and whose CSP blocks every network request
+     (fetch, images, fonts, scripts from anywhere). While a reply is still streaming, or the
+     block isn't closed yet, a placeholder stands in; the frame is built once, at the end. */
+  const WIDGET_SRC=new Map();
+  const WIDGET_RE=/(?:^|\n)[ \t]*```(widget|svg)[ \t]*\n([\s\S]*?)(\n[ \t]*```[ \t]*(?=\n|$)|$)/g;
+  function hashStr(x){ let h=5381; for(let i=0;i<x.length;i++) h=(h*33 ^ x.charCodeAt(i))>>>0; return h.toString(36)+x.length.toString(36); }
+  function protectWidgets(s, out){
+    return s.replace(WIDGET_RE,(m,kind,src,close)=>{
+      if(!close){ out.push(null); return '\n@@W'+(out.length-1)+'@@\n'; }   // still being written
+      const key=hashStr(src); WIDGET_SRC.set(key, src); out.push(key);
+      return '\n@@W'+(out.length-1)+'@@\n';
+    });
+  }
+  function restoreWidgets(t, out){
+    return t.replace(/\n*@@W(\d+)@@\n*/g,(_,i)=>{ const k=out[+i];
+      return k ? '<span class="cw" data-wid="'+k+'"><span class="cw-pending">🎨 Figure</span></span>'
+               : '<span class="cw"><span class="cw-pending">🎨 Drawing a figure…</span></span>'; });
+  }
+  const THEME_VARS=['--bg','--bg-tint','--surface','--ink','--ink-soft','--ink-faint','--rule',
+    '--accent','--accent-soft','--link','--link-soft','--rw','--rw-soft','--sans','--serif'];
+  function themeVars(){ const cs=getComputedStyle(document.documentElement), v={};
+    for(const k of THEME_VARS) v[k]=cs.getPropertyValue(k).trim(); return v; }
+  // The helper library every widget gets (window.P2B): plots with axes/ticks/legend in the
+  // post's colors, and labelled sliders — so a model writes plot(f, range), not pixel math.
+  const WIDGET_LIB = String.raw`
+(function(){
+const NS='http://www.w3.org/2000/svg';
+const COLORS=['var(--accent)','var(--link)','var(--rw)','var(--ink-soft)','var(--ink-faint)'];
+const $=t=>typeof t==='string'?document.querySelector(t):t;
+function el(tag,a,parent){const e=document.createElementNS(NS,tag);for(const k in a||{})e.setAttribute(k,a[k]);if(parent)parent.appendChild(e);return e;}
+function ticks(a,b,n){const span=b-a||1,raw=span/(n||5),p=Math.pow(10,Math.floor(Math.log10(raw))),m=raw/p,st=(m<1.5?1:m<3.5?2:m<7.5?5:10)*p,out=[];for(let v=Math.ceil(a/st)*st;v<=b+st*1e-9;v+=st)out.push(+v.toFixed(12));return out;}
+const fmt=v=>Math.abs(v)>=1e4||(Math.abs(v)<1e-3&&v!==0)?v.toExponential(1):+v.toPrecision(4)+'';
+function plot(target,o){
+  const box=$(target);const W=o.width||Math.max(260,box.clientWidth||340),H=o.height||220,L=46,R=12,T=10,B=o.xlabel?40:26;
+  const svg=el('svg',{viewBox:'0 0 '+W+' '+H,width:'100%',style:'display:block;overflow:visible;font:11px var(--sans)'});
+  function draw(o){
+    svg.innerHTML='';const fns=o.fns||[],series=(o.series||[]).slice(),N=o.n||240;
+    const x0=o.x?o.x[0]:0,x1=o.x?o.x[1]:1;
+    fns.forEach((f,i)=>{const d=[];for(let k=0;k<=N;k++){const x=x0+(x1-x0)*k/N;let y;try{y=(f.f||f)(x)}catch(e){y=NaN}d.push([x,y]);}series.push(Object.assign({},typeof f==='function'?{}:f,{data:d,_i:i}));});
+    let ys=[];series.forEach(s=>s.data.forEach(p=>{if(isFinite(p[1]))ys.push(p[1])}));(o.points||[]).forEach(p=>ys.push(p.y));
+    let y0=o.y?o.y[0]:Math.min(...ys),y1=o.y?o.y[1]:Math.max(...ys);if(!isFinite(y0)||!isFinite(y1)){y0=0;y1=1}if(y0===y1){y0-=1;y1+=1}
+    if(!o.y){const pad=(y1-y0)*.06;y0-=pad;y1+=pad}
+    const X=x=>L+(x-x0)/(x1-x0)*(W-L-R),Y=y=>H-B-(y-y0)/(y1-y0)*(H-B-T);
+    for(const t of ticks(y0,y1,5)){el('line',{x1:L,x2:W-R,y1:Y(t),y2:Y(t),stroke:'var(--rule)'},svg);el('text',{x:L-6,y:Y(t)+3.5,'text-anchor':'end',fill:'var(--ink-faint)'},svg).textContent=fmt(t);}
+    for(const t of ticks(x0,x1,6)){el('line',{x1:X(t),x2:X(t),y1:H-B,y2:H-B+4,stroke:'var(--ink-faint)'},svg);el('text',{x:X(t),y:H-B+15,'text-anchor':'middle',fill:'var(--ink-faint)'},svg).textContent=fmt(t);}
+    el('line',{x1:L,x2:W-R,y1:H-B,y2:H-B,stroke:'var(--ink-faint)'},svg);el('line',{x1:L,x2:L,y1:T,y2:H-B,stroke:'var(--ink-faint)'},svg);
+    if(o.xlabel)el('text',{x:(L+W-R)/2,y:H-6,'text-anchor':'middle',fill:'var(--ink-soft)'},svg).textContent=o.xlabel;
+    if(o.ylabel)el('text',{x:12,y:(T+H-B)/2,'text-anchor':'middle',fill:'var(--ink-soft)',transform:'rotate(-90 12 '+(T+H-B)/2+')'},svg).textContent=o.ylabel;
+    const clip='c'+Math.random().toString(36).slice(2);const cp=el('clipPath',{id:clip},el('defs',{},svg));el('rect',{x:L,y:T,width:W-L-R,height:H-B-T},cp);
+    const legend=[];
+    series.forEach((s,i)=>{const c=s.color||COLORS[i%COLORS.length];let d='',pen=false;
+      for(const p of s.data){if(!isFinite(p[1])){pen=false;continue}d+=(pen?'L':'M')+X(p[0]).toFixed(1)+' '+Y(p[1]).toFixed(1);pen=true;}
+      el('path',{d,fill:'none',stroke:c,'stroke-width':s.width||2,'stroke-dasharray':s.dash||'','clip-path':'url(#'+clip+')'},svg);if(s.label)legend.push([s.label,c,s.dash]);});
+    (o.points||[]).forEach((p,i)=>{const c=p.color||'var(--ink)';el('circle',{cx:X(p.x),cy:Y(p.y),r:p.r||3.5,fill:c},svg);if(p.label)el('text',{x:X(p.x)+6,y:Y(p.y)-6,fill:'var(--ink-soft)'},svg).textContent=p.label;});
+    legend.forEach((g,i)=>{const y=T+8+i*15;el('line',{x1:L+10,x2:L+28,y1:y,y2:y,stroke:g[1],'stroke-width':2,'stroke-dasharray':g[2]||''},svg);el('text',{x:L+33,y:y+3.5,fill:'var(--ink)'},svg).textContent=g[0];});
+  }
+  draw(o);box.appendChild(svg);return {svg,update(n){o=Object.assign(o,n);draw(o)}};
+}
+function slider(target,o){
+  const wrap=document.createElement('label');wrap.className='p2b-slider';const name=document.createElement('span');name.textContent=o.label||'';
+  const inp=document.createElement('input');inp.type='range';inp.min=o.min??0;inp.max=o.max??1;inp.step=o.step??'any';inp.value=o.value??inp.min;
+  const val=document.createElement('output');const show=()=>{val.textContent=(o.format||fmt)(+inp.value)};
+  inp.addEventListener('input',()=>{show();o.oninput&&o.oninput(+inp.value)});show();
+  wrap.append(name,inp,val);$(target).appendChild(wrap);return inp;
+}
+window.P2B={plot,slider,ticks,svg:el,colors:COLORS};
+})();`;
+  const WIDGET_CSS = `html,body{margin:0;padding:0;background:transparent;color:var(--ink);font:13.5px/1.5 var(--sans)}
+body{padding:10px 12px}svg{max-width:100%}button{font:inherit;color:var(--ink);background:var(--surface);
+border:1px solid var(--rule);border-radius:7px;padding:3px 10px;cursor:pointer}
+.p2b-slider{display:grid;grid-template-columns:auto 1fr 3.5em;align-items:center;gap:8px;margin:6px 0;font-size:12.5px;color:var(--ink-soft)}
+.p2b-slider input{accent-color:var(--accent);width:100%}.p2b-slider output{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink)}
+.p2b-err{color:var(--accent);font-size:12px}`;
+  // Runs before any model code. The frame's CSP stops requests and the page's frame-src
+  // stops navigations; two channels remain, closed here (see references/chat-mode.md,
+  // "Widgets: what the sandbox stops"):
+  //  - WebRTC: a STUN/TURN server address can carry data, and no CSP covers it, so the
+  //    constructors go. Non-configurable: model code can't put them back.
+  //  - A nested srcdoc frame would get fresh globals (WebRTC included). The CSP requires
+  //    Trusted Types, so every HTML sink (srcdoc, innerHTML, insertAdjacentHTML, DOMParser,
+  //    setAttribute…) goes through this 'default' policy, which refuses frame markup; the
+  //    CSP allows no other policy. (Frame tags in the model's own markup are neutralized
+  //    in widgetDoc.)
+  const WIDGET_BOOT = `(function(){
+const FRAMEY=/<\\s*\\/?\\s*(?:i?frame|frameset|object|embed|portal|fencedframe)\\b|srcdoc/i;
+if(window.trustedTypes)trustedTypes.createPolicy('default',{
+  createHTML:(s,t,sink)=>{if(/srcdoc/i.test(sink||'')||FRAMEY.test(s))throw new TypeError('frames are not allowed in a chat figure');return s},
+  createScript:s=>s,
+  createScriptURL:()=>{throw new TypeError('no script URLs in a chat figure')}});
+for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','RTCIceCandidate','RTCSessionDescription','RTCRtpSender','RTCRtpReceiver','RTCRtpTransceiver'])
+  try{Object.defineProperty(window,k,{value:undefined,writable:false,configurable:false})}catch(e){}
+function size(){parent.postMessage({p2bWidget:1,h:Math.ceil(document.documentElement.getBoundingClientRect().height)},'*')}
+new ResizeObserver(size).observe(document.documentElement);addEventListener('load',size);
+addEventListener('message',e=>{if(e.source!==parent||!e.data||!e.data.p2bTheme)return;
+  for(const k in e.data.p2bTheme)document.documentElement.style.setProperty(k,e.data.p2bTheme[k]);});
+addEventListener('error',e=>{const d=document.createElement('div');d.className='p2b-err';d.textContent='⚠ '+(e.message||'widget error');document.body.appendChild(d);});
+})();`;
+  function widgetDoc(src){
+    // Strip <meta> and <base> from the model's markup: a refresh or base URL could steer
+    // the frame; everything else is inert inside the sandbox + CSP.
+    const body=src.replace(/<\s*\/?\s*(?:meta|base|html|head|body|!doctype)\b[^>]*>/gi,'')
+      .replace(/<(\/?)(i?frame|frameset|object|embed|portal|fencedframe)\b/gi,'<$1x-$2');   // inert unknown tags
+    const vars=themeVars(); let root=':root{'; for(const k in vars) if(vars[k]) root+=k+':'+vars[k]+';'; root+='}';
+    const safe=x=>x.replace(/<\/script/gi,'<\\/script');
+    return '<!doctype html><html><head><meta charset="utf-8">'
+      +'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; '
+      +'style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; media-src data: blob:; form-action \'none\'; base-uri \'none\'; '
+      +'require-trusted-types-for \'script\'; trusted-types default">'
+      +'<style>'+root+WIDGET_CSS+'</style><script>'+safe(WIDGET_BOOT)+'<\/script><script>'+safe(WIDGET_LIB)+'<\/script>'
+      +'</head><body>'+body+'</body></html>';
+  }
+  function mountWidgets(root){
+    for(const ph of root.querySelectorAll('.cw[data-wid]:not(.on)')){
+      const src=WIDGET_SRC.get(ph.dataset.wid); if(src==null) continue;
+      const f=document.createElement('iframe');
+      f.setAttribute('sandbox','allow-scripts');                 // NOT allow-same-origin
+      f.setAttribute('referrerpolicy','no-referrer');
+      f.setAttribute('title','Figure drawn in the chat');
+      f.srcdoc=widgetDoc(src);
+      // Backstop (the page's frame-src blocks the request itself): a widget's frame loads
+      // exactly once; a second load means it tried to navigate away, so it goes.
+      let loads=0;
+      f.addEventListener('load',()=>{ if(++loads>1){ const w=document.createElement('span');
+        w.className='cw-pending'; w.textContent='⚠ This figure tried to open a web address and was removed.';
+        ph.replaceChildren(w); } });
+      ph.classList.add('on'); ph.replaceChildren(f);
+    }
+  }
+  window.addEventListener('message', e=>{
+    if(!e.data || !e.data.p2bWidget) return;
+    for(const f of document.querySelectorAll('#chat .cw iframe'))
+      if(f.contentWindow===e.source){ f.style.height=Math.min(1400, Math.max(40, +e.data.h||0)+2)+'px'; break; }
+  });
+  new MutationObserver(()=>{ const v=themeVars();
+    for(const f of document.querySelectorAll('#chat .cw iframe')) f.contentWindow&&f.contentWindow.postMessage({p2bTheme:v},'*');
+  }).observe(document.documentElement,{attributes:true, attributeFilter:['data-theme']});
+
   // Typeset the math in a freshly-rendered message. Delegates to the page-wide mjTypeset
   // queue (top-level block): every typeset on the page is serialized through it, and any
   // NaN-sized result is self-healed there. Restoring a thread fires one call per message —
@@ -1453,7 +1606,7 @@ xpop.addEventListener('mouseleave', hideX);
     el.className='msg '+(role==='user'?'user':'bot');
     if(role==='user'){ el.innerHTML=mdMath(text||''); if(text) typesetMath(el); }   // render the user's own LaTeX
     else { el.innerHTML=mdLite(text||''); if(text) typesetMath(el); }   // render math in restored history
-    msgs.appendChild(el); msgs.scrollTop=msgs.scrollHeight; return el;
+    msgs.appendChild(el); if(role!=='user') mountWidgets(el); msgs.scrollTop=msgs.scrollHeight; return el;
   }
 
   // ---- panel + thread switching ----
@@ -1989,7 +2142,7 @@ xpop.addEventListener('mouseleave', hideX);
       const res = await fetch('__chat/send', {
         method:'POST', headers:{'content-type':'application/json'},
         body: JSON.stringify({threadId: cur, message: text, kind, anchor,
-          model: cfg.model, effort: cfg.effort, internet: cfg.internet})
+          model: cfg.model, effort: cfg.effort, internet: cfg.internet, widgets: true})
       });
       const reader = res.body.getReader(); const dec = new TextDecoder();
       let buf='', finished=false;
@@ -2012,7 +2165,7 @@ xpop.addEventListener('mouseleave', hideX);
       }
       status.remove();
       if(!acc && !(bot && bot.textContent.startsWith('⚠'))){ ensureBot(); bot.textContent='(no response)'; }
-      if(bot) typesetMath(bot);   // typeset the finished reply once (not per-token)
+      if(bot){ typesetMath(bot); mountWidgets(bot); }   // typeset + draw the finished reply once (not per-token)
     }catch(err){
       status.remove(); ensureBot(); bot.textContent='⚠ '+(err.message||'connection lost');
     }finally{

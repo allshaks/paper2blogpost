@@ -66,6 +66,41 @@ you need is in the paper text here.
 ===== END OF PAPER =====
 """
 
+# Figures in the chat. The page renders a ```widget block in a sandboxed frame (scripts
+# only, no network, no access to the page) with a small plotting helper preloaded.
+WIDGET_GUIDE = """FIGURES. You can draw in this chat. When the reader asks for a figure, plot, diagram or \
+something interactive, or a picture would clearly explain better than words (a curve, how \
+a quantity changes with a parameter, a causal graph), add ONE fenced code block whose \
+language is `widget`. Its content is an HTML fragment (no <html>/<head>/<body>): inline \
+<svg>, <div>s, <style> and <script>. The page draws it in a sandboxed frame under your \
+text. Don't draw for a plain question that words answer well.
+
+Rules for the widget:
+- Self-contained. There is NO network: no external scripts, fonts, images or fetch. No \
+MathJax inside it, so write labels as plain text or Unicode (α, ρ, x², ≤).
+- Colors and fonts: use the page's CSS variables so it matches light and dark mode: \
+var(--ink) text, var(--ink-soft), var(--ink-faint), var(--rule) gridlines, var(--accent), \
+var(--link), var(--rw) for series, var(--surface) / var(--bg-tint) for fills, var(--sans).
+- Width is about 340px and flexible; keep it compact (under ~120 lines, height under ~400px).
+- A helper is preloaded as window.P2B. Prefer it to hand-placed coordinates:
+  P2B.plot(target, {x:[x0,x1], y:[y0,y1] (optional, auto), fns:[{f:x=>..., label:'...', \
+dash:'4 3'}], series:[{data:[[x,y],...], label:'...'}], points:[{x,y,label}], xlabel, \
+ylabel, height}) draws axes, ticks, legend; returns {update(partialOpts)} to redraw.
+  P2B.slider(target, {label, min, max, step, value, oninput:v=>...}) adds a labelled slider.
+  target is an element or a CSS selector, e.g. <div id="p"></div> then P2B.plot('#p', ...).
+- Plot only what the paper (or the conversation) supports; if you illustrate with made-up \
+numbers or a toy function, say so in your text.
+Example:
+```widget
+<div id="p"></div><div id="s"></div>
+<script>
+const p = P2B.plot('#p', {x:[0,3], fns:[{f:x=>x*x, label:'x²'}], xlabel:'x', ylabel:'y'});
+P2B.slider('#s', {label:'power', min:1, max:4, step:0.5, value:2,
+  oninput:k => p.update({fns:[{f:x=>Math.pow(x,k), label:'x^'+k}]})});
+</script>
+```"""
+
+
 # Pinned on every call so the chat stays a clean reader-companion even if the
 # user's global Claude Code config injects an output style (e.g. "★ Insight" blocks).
 PERSONA = ("You are the reading-companion chat for a friendly blog-post version of a "
@@ -78,6 +113,12 @@ PERSONA = ("You are the reading-companion chat for a friendly blog-post version 
            "single dollar signs ($...$) and displayed equations in double dollar signs "
            "($$...$$). Use real LaTeX (\\frac, \\sum, _ , ^, Greek like \\alpha), never "
            "unicode-art or plain-text math.")
+
+
+def persona(widgets=False):
+    """PERSONA, plus the figure instructions when the page can draw widgets (posts built
+    before widgets existed would show the block as raw code, so they don't get them)."""
+    return PERSONA + ("\n\n" + WIDGET_GUIDE if widgets else "")
 
 
 # The app icon ("math to prose"), 180 px PNG — served as /apple-touch-icon.png and the
@@ -555,7 +596,8 @@ class Ctx:
         if not msgs:
             return {"summary": "", "conclusion": ""}
         transcript = "\n\n".join(
-            f"{'Reader' if m['role'] == 'user' else 'Assistant'}: {m['text']}" for m in msgs)[:6000]
+            f"{'Reader' if m['role'] == 'user' else 'Assistant'}: {_no_widgets(m['text'])}"
+            for m in msgs)[:6000]
         full = []
         for ev in self.run_claude(SUMMARY_PROMPT + "\n\nCHAT:\n" + transcript, None,
                                   model="haiku", effort=None, internet=False):
@@ -650,7 +692,7 @@ class Ctx:
             th["updated"] = now
             self._persist()
 
-    def run_claude(self, message, session_id, model=None, effort=None, internet=False):
+    def run_claude(self, message, session_id, model=None, effort=None, internet=False, widgets=False):
         """Yield parsed NDJSON events from a streaming headless `claude` run.
 
         We can't use --bare (it forces ANTHROPIC_API_KEY and drops CLAUDE.md, but we
@@ -670,7 +712,7 @@ class Ctx:
         cmd = ["claude", "-p", message,
                "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-               "--append-system-prompt", PERSONA,
+               "--append-system-prompt", persona(widgets),
                "--tools", tools]
         # --tools only makes a tool AVAILABLE; it does NOT grant permission to run it. In
         # headless -p there's no prompt to approve one, so the call is denied and the model
@@ -743,7 +785,7 @@ def is_openai(model):
     return bool(model) and model.startswith(CODEX_PREFIX)
 
 
-def run_codex(chatdir, prompt, model, effort=None, internet=False):
+def run_codex(chatdir, prompt, model, effort=None, internet=False, widgets=False):
     """Yield parsed JSON events from one ephemeral `codex exec` turn (see above)."""
     exe = codex_bin()
     if not exe:
@@ -756,7 +798,7 @@ def run_codex(chatdir, prompt, model, effort=None, internet=False):
            "-c", "approval_policy=\"never\"",
            "-c", "project_doc_max_bytes=4000000",          # the whole paper, not the first 32 KiB
            "-c", "web_search=" + ('"live"' if internet else '"disabled"'),
-           "-c", "developer_instructions=" + json.dumps(PERSONA.replace("CLAUDE.md", "AGENTS.md"))]
+           "-c", "developer_instructions=" + json.dumps(persona(widgets).replace("CLAUDE.md", "AGENTS.md"))]
     for f in CODEX_OFF + ([] if internet else ["code_mode_host"]):
         cmd += ["--disable", f]
     if effort and (not info.get("efforts") or effort in info["efforts"]):
@@ -850,6 +892,11 @@ def _resolve_alias(alias):
         p.kill()
         p.wait()
     return model
+
+
+def _no_widgets(text):
+    """A reply with its ```widget blocks folded to a marker (for summaries)."""
+    return re.sub(r"```(?:widget|svg)[ \t]*\n.*?(?:\n```|$)", "[a figure]", text or "", flags=re.S)
 
 
 def _replay(history, anchor, new_msg):
@@ -1246,6 +1293,7 @@ class Handler(SimpleHTTPRequestHandler):
         model = data.get("model")
         effort = data.get("effort")
         internet = bool(data.get("internet"))
+        widgets = bool(data.get("widgets"))          # the page can draw ```widget blocks
 
         # Compose the actual prompt from the action kind + any highlighted passage.
         if kind == "rewrite":
@@ -1278,10 +1326,11 @@ class Handler(SimpleHTTPRequestHandler):
 
         self._sse_open()
         if openai:
-            text = self._run_codex(ctx, msg, model, effort, internet)
+            text = self._run_codex(ctx, msg, model, effort, internet, widgets)
             new_sid = None                       # keep the thread's Claude session as it is
         else:
-            text, new_sid = self._run(ctx, msg, session_id, model, effort, internet, stream_text=True)
+            text, new_sid = self._run(ctx, msg, session_id, model, effort, internet,
+                                      stream_text=True, widgets=widgets)
         text = text.strip()
         # store the reader's raw message (or a label for actions with no typed text)
         display = raw or ("Rewrite this for clarity" if kind == "rewrite" else
@@ -1291,11 +1340,12 @@ class Handler(SimpleHTTPRequestHandler):
                       claude_turn=not openai and bool(new_sid))
         self._sse({"done": True, "threadId": tid, "sessionId": new_sid})
 
-    def _run(self, ctx, message, session_id, model, effort, internet, stream_text=True):
+    def _run(self, ctx, message, session_id, model, effort, internet, stream_text=True, widgets=False):
         """Stream one claude turn: always emit phase pills; emit text deltas only when
         stream_text. Returns (full_text, new_session_id). Caller must _sse_open() first."""
         full, new_sid = [], session_id
-        for ev in ctx.run_claude(message, session_id, model=model, effort=effort, internet=internet):
+        for ev in ctx.run_claude(message, session_id, model=model, effort=effort, internet=internet,
+                                 widgets=widgets):
             t = ev.get("type")
             if t == "system" and ev.get("subtype") == "init" and ev.get("session_id"):
                 new_sid = ev["session_id"]
@@ -1345,13 +1395,14 @@ class Handler(SimpleHTTPRequestHandler):
                 self._sse({"error": ev.get("message", "claude error")})
         return "".join(full), new_sid
 
-    def _run_codex(self, ctx, message, model, effort, internet):
+    def _run_codex(self, ctx, message, model, effort, internet, widgets=False):
         """One OpenAI turn through `codex exec`, on the same SSE protocol as _run. Codex
         reports whole items, not token deltas, so the answer arrives in one piece; its
         progress notes ("I'll check the proceedings") become the phase pill meanwhile."""
         final, notes = [], []
         self._sse({"phase": "Thinking", "icon": "💭"})
-        for ev in run_codex(ctx.chatdir, message, model, effort=effort, internet=internet):
+        for ev in run_codex(ctx.chatdir, message, model, effort=effort, internet=internet,
+                            widgets=widgets):
             t = ev.get("type")
             item = ev.get("item") or {}
             it = item.get("type")
