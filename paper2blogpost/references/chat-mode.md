@@ -90,6 +90,34 @@ command from a `systemd --user` service or a login script instead.
   is cached for an hour, so a `claude update` shows up without a restart; the static
   options are the offline fallback. Effort is dropped only for models that reject it
   (Haiku 4.5 and older, judged from the resolved id in `rejects_effort`).
+- **OpenAI models in the picker** (own "OpenAI" group, under the Claude ones). They run
+  through the **Codex CLI** with the reader's own **ChatGPT sign-in**: no API key, the
+  same deal as `claude login`. The server finds the CLI on `PATH` or inside the ChatGPT
+  app (`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`) and lists the
+  group only if `codex login status` says it's signed in. The list comes from the CLI's
+  own models cache (`~/.codex/models_cache.json`, no request): the newest model of each
+  family (`gpt-<ver>-<family>`, `visibility: list`). Values are `openai:<slug>`.
+  Each turn is one `codex exec --json --ephemeral --ignore-user-config` in `chat/`:
+  - **Grounding**: the server writes `chat/AGENTS.md` (same text as `CLAUDE.md`), which
+    Codex auto-loads; `project_doc_max_bytes` is raised so the whole paper fits.
+  - **No tools but the web**: the shell, browser, computer-use, apps, plugins and
+    subagents are off and the sandbox is read-only. Web search runs inside Codex's
+    "code mode" (a JS sandbox with no `fs` / `require` / `fetch`), so `code_mode_host`
+    stays on only while the 🌐 toggle is (`web_search="live"`); with the toggle off it is
+    disabled too (`web_search="disabled"`). Probed: asked to read a file by any means,
+    the model got `ReferenceError`s and the file never reached it.
+  - **The ChatGPT sign-in, never a key**: `OPENAI_API_KEY` / `CODEX_API_KEY` are removed
+    from the CLI's environment, so a key in your shell can't take over the billing.
+  - The message goes after `--`, so one that starts with "-" isn't read as a flag.
+  - **The persona** goes in as `developer_instructions`.
+  - **History**: `--ephemeral` keeps paper chats out of the ChatGPT/Codex app's history,
+    so each turn replays the thread from `threads.json` (`_replay`). Switching models
+    mid-thread works both ways: `sessionTurns` records how much of the thread the Claude
+    session has seen, and if an OpenAI turn came after it, the next Claude turn starts a
+    fresh session with the replayed thread instead of `--resume`.
+  - Codex reports whole items, not token deltas, so the answer appears in one piece; its
+    progress notes ("I'll check the proceedings") show in the activity pill meanwhile.
+  Define, Rewrite and the hover summaries stay on Claude.
 - **🌐 Web toggle** — off runs a pure grounded chat (`--tools ""`, fast); on gives
   Claude `WebSearch`/`WebFetch` so it can look things up. Remembered in localStorage.
   **Both flags are required**: `--tools` only makes a tool *available*, while

@@ -4,6 +4,13 @@ Running log of what's shipped and what's queued, so requested features don't get
 
 ## Shipped
 
+- **OpenAI models in the chat** (2026-12-19): the model picker gains an "OpenAI" group
+  (the newest of each GPT family the Codex CLI lists), run through `codex exec` with the
+  reader's ChatGPT sign-in: no API key. Grounded by a `chat/AGENTS.md` twin of `CLAUDE.md`;
+  every tool but web search switched off; ephemeral runs, so turns are replayed from
+  `threads.json`, and a thread can switch between Claude and GPT mid-conversation without
+  either losing the earlier turns (`sessionTurns`). Verified: GPT → Haiku → GPT in one
+  thread all kept the context; web search shows its pills; display math renders.
 - **Symbol hover cards** (2026-12-14): every symbol in the math defines itself. Hovering
   it (tapping on touch screens) shows a card with the symbol, its defining formula and one
   sentence. Inspired by world-lab's "every symbol defines itself" pages. The skill writes

@@ -500,8 +500,11 @@ class Ctx:
         banner = ("<!-- AUTO-GENERATED — do not edit. Rebuilt on every server start from "
                   "this folder's paper.md + the server's GUIDE. Edits here are overwritten; "
                   "to change the grounding text, edit paper.md instead. -->\n\n")
-        (self.chatdir / "CLAUDE.md").write_text(
-            banner + GUIDE.format(paper=paper_text or "(no paper text was provided)"))
+        grounding = banner + GUIDE.format(paper=paper_text or "(no paper text was provided)")
+        (self.chatdir / "CLAUDE.md").write_text(grounding)
+        # The same grounding for OpenAI models: the Codex CLI auto-loads AGENTS.md from its
+        # working directory the way `claude` loads CLAUDE.md.
+        (self.chatdir / "AGENTS.md").write_text(grounding)
         self.threads_path = self.chatdir / "threads.json"
         self.defs_path = self.chatdir / "definitions.json"
         self.rewrites_path = self.chatdir / "rewrites.json"
@@ -617,7 +620,8 @@ class Ctx:
                 found = True
             return found
 
-    def save_turn(self, tid, session_id, anchor, kind, user_msg, assistant_msg, settings=None):
+    def save_turn(self, tid, session_id, anchor, kind, user_msg, assistant_msg, settings=None,
+                  claude_turn=True):
         # Stamp with wall-clock time, not an in-process counter: the counter resets to 0
         # every restart, which would sort threads touched after a restart *below* older
         # ones and make "open most recent" open the wrong thread.
@@ -638,6 +642,11 @@ class Ctx:
                 th["settings"] = settings  # last-used model/effort/internet
             th["messages"].append({"role": "user", "text": user_msg})
             th["messages"].append({"role": "assistant", "text": assistant_msg})
+            # How much of the thread the Claude session (sessionId) has itself seen. An
+            # OpenAI turn doesn't advance it, so switching back to Claude later replays
+            # the thread into a fresh session instead of resuming one that missed turns.
+            if claude_turn:
+                th["sessionTurns"] = len(th["messages"])
             th["updated"] = now
             self._persist()
 
@@ -696,13 +705,121 @@ class Ctx:
                 yield {"type": "_error", "message": err or f"claude exited {proc.returncode}"}
 
 
+# ---- OpenAI models, through the Codex CLI and the user's ChatGPT login ----
+# The counterpart of `claude -p`: `codex exec` runs one turn with the user's own ChatGPT
+# sign-in (no API key), auto-loads chat/AGENTS.md (the paper), and prints JSON events.
+# Every run is --ephemeral (nothing lands in the ChatGPT/Codex app's history); the thread's
+# earlier turns are replayed from threads.json instead. The shell, browser, computer-use,
+# apps, plugins and subagents are switched off, so like the Claude chat it has no tools but
+# the web. Web search runs inside Codex's "code mode" (a JS sandbox with no fs/require/
+# fetch), so that stays on only while the 🌐 toggle is; with it off, code mode goes too.
+CODEX_PREFIX = "openai:"                       # picker values: "openai:<model slug>"
+CODEX_OFF = ["shell_tool", "unified_exec", "apps", "plugins", "browser_use", "computer_use",
+             "in_app_browser"]
+
+
+def codex_env():
+    """The ChatGPT sign-in, never an API key: an OPENAI_API_KEY in the environment would
+    make Codex bill that key instead (and the LaunchAgent doesn't have it anyway)."""
+    env = dict(os.environ)
+    for k in ("OPENAI_API_KEY", "CODEX_API_KEY"):
+        env.pop(k, None)
+    return env
+
+
+def codex_bin():
+    import shutil
+    for c in (shutil.which("codex"),
+              "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+              "/Applications/Codex.app/Contents/Resources/codex",
+              str(Path.home() / ".local" / "bin" / "codex"),
+              "/opt/homebrew/bin/codex", "/usr/local/bin/codex"):
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def is_openai(model):
+    return bool(model) and model.startswith(CODEX_PREFIX)
+
+
+def run_codex(chatdir, prompt, model, effort=None, internet=False):
+    """Yield parsed JSON events from one ephemeral `codex exec` turn (see above)."""
+    exe = codex_bin()
+    if not exe:
+        yield {"type": "_error", "message": "the Codex CLI wasn't found (it comes with the ChatGPT app)"}
+        return
+    slug = model[len(CODEX_PREFIX):]
+    info = _models["openai"].get(slug) or {}
+    cmd = [exe, "exec", "--json", "--ignore-user-config", "--skip-git-repo-check", "--ephemeral",
+           "--no-subagents", "-s", "read-only", "-m", slug,
+           "-c", "approval_policy=\"never\"",
+           "-c", "project_doc_max_bytes=4000000",          # the whole paper, not the first 32 KiB
+           "-c", "web_search=" + ('"live"' if internet else '"disabled"'),
+           "-c", "developer_instructions=" + json.dumps(PERSONA.replace("CLAUDE.md", "AGENTS.md"))]
+    for f in CODEX_OFF + ([] if internet else ["code_mode_host"]):
+        cmd += ["--disable", f]
+    if effort and (not info.get("efforts") or effort in info["efforts"]):
+        cmd += ["-c", "model_reasoning_effort=" + json.dumps(effort)]
+    cmd += ["--", prompt]                        # a message may start with "-"
+    proc = subprocess.Popen(cmd, cwd=str(chatdir), stdin=subprocess.DEVNULL, env=codex_env(),
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    try:
+        for line in proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                yield json.loads(line)
+            except json.JSONDecodeError:
+                continue
+    finally:
+        proc.wait()
+        if proc.returncode not in (0, None):
+            err = [ln for ln in (proc.stderr.read() or "").splitlines()
+                   if ln.strip() and not ln.startswith("Reading additional input")
+                   and " ERROR codex_core" not in ln]
+            yield {"type": "_error", "message": (" ".join(err[-3:]) or f"codex exited {proc.returncode}")[:400]}
+
+
+def openai_models():
+    """The newest model of each OpenAI family the Codex CLI lists (its own models cache:
+    no request, no tokens), most capable first, if the CLI is installed and signed in."""
+    exe = codex_bin()
+    if not exe:
+        return []
+    try:
+        st = subprocess.run([exe, "login", "status"], capture_output=True, text=True, timeout=15,
+                            env=codex_env())
+        if "logged in" not in (st.stdout + st.stderr).lower():
+            return []
+        data = json.loads((Path.home() / ".codex" / "models_cache.json").read_text())
+    except Exception:
+        return []
+    best = {}
+    for m in data.get("models") or []:
+        slug = m.get("slug") or ""
+        fam = re.match(r"gpt-[\d.]+-([a-z]+)$", slug)
+        if m.get("visibility") != "list" or not fam:
+            continue
+        if fam.group(1) not in best or m.get("priority", 99) < best[fam.group(1)].get("priority", 99):
+            best[fam.group(1)] = m
+    out = []
+    for m in sorted(best.values(), key=lambda m: m.get("priority", 99)):
+        efforts = [e.get("effort") for e in m.get("supported_reasoning_levels") or []]
+        _models["openai"][m["slug"]] = {"efforts": efforts}
+        out.append({"value": CODEX_PREFIX + m["slug"], "id": m["slug"],
+                    "label": m.get("display_name") or m["slug"], "provider": "openai"})
+    return out
+
+
 # ---- Which models the picker offers: ask the installed CLI, no API call ----
 # Each alias resolves INSIDE the claude binary to the newest model that CLI knows. Its
 # stream-json `init` event names the exact model before any request is sent, so we spawn
 # `claude -p --model <alias>`, read that one line, and kill it: ~0.5 s, zero tokens.
 # Cached for an hour, so a `claude update` shows up in the picker without a server restart.
 MODEL_ALIASES = ["fable", "opus", "sonnet", "haiku"]       # most capable → fastest
-_models = {"at": 0.0, "list": [], "by_alias": {}}
+_models = {"at": 0.0, "list": [], "by_alias": {}, "openai": {}}
 _models_lock = threading.Lock()
 
 
@@ -735,6 +852,20 @@ def _resolve_alias(alias):
     return model
 
 
+def _replay(history, anchor, new_msg):
+    """Fold a thread's earlier turns into the next prompt, for a run with no session that
+    has seen them (every OpenAI turn; Claude after an OpenAI turn)."""
+    lines = []
+    q = (anchor or {}).get("quote")
+    if q:
+        lines.append(f'(This chat is about a passage the reader highlighted: "{q}")\n')
+    for m in history:
+        who = "Reader" if m.get("role") == "user" else "You"
+        lines.append(f"{who}: {m.get('text', '')}")
+    return ("Our conversation so far:\n\n" + "\n\n".join(lines) +
+            "\n\n---\nThe reader's new message:\n\n" + new_msg)
+
+
 def model_label(model_id):
     """claude-opus-5-5 → "Opus 5.5"; claude-haiku-4-5-20251001 → "Haiku 4.5"."""
     m = re.match(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$", model_id or "")
@@ -755,8 +886,10 @@ def available_models(max_age=3600):
             t.start()
         for t in threads:
             t.join()
-        lst = [{"value": a, "id": found[a], "label": model_label(found[a])}
+        lst = [{"value": a, "id": found[a], "label": model_label(found[a]), "provider": "anthropic"}
                for a in MODEL_ALIASES if found.get(a)]
+        if lst:
+            lst += openai_models()
         if lst:                                   # keep the last good list if the CLI hiccups
             _models.update(at=time.time(), list=lst, by_alias={x["value"]: x["id"] for x in lst})
         return _models["list"]
@@ -1134,15 +1267,28 @@ class Handler(SimpleHTTPRequestHandler):
 
         th = ctx.get_thread(tid)
         session_id = th.get("sessionId") if th else None
+        history = list(th.get("messages", [])) if th else []
+        openai = is_openai(model)
+        if history and (openai or not session_id or
+                        th.get("sessionTurns", len(history)) < len(history)):
+            # No session that has seen the whole thread (OpenAI runs are ephemeral, or the
+            # thread went through an OpenAI model since Claude's last turn): replay it.
+            msg = _replay(history, (th or {}).get("anchor"), msg)
+            session_id = None
 
         self._sse_open()
-        text, new_sid = self._run(ctx, msg, session_id, model, effort, internet, stream_text=True)
+        if openai:
+            text = self._run_codex(ctx, msg, model, effort, internet)
+            new_sid = None                       # keep the thread's Claude session as it is
+        else:
+            text, new_sid = self._run(ctx, msg, session_id, model, effort, internet, stream_text=True)
         text = text.strip()
         # store the reader's raw message (or a label for actions with no typed text)
         display = raw or ("Rewrite this for clarity" if kind == "rewrite" else
                           ("(about the highlighted passage)" if quote else msg))
         ctx.save_turn(tid, new_sid, anchor, kind, display, text,
-                      settings={"model": model, "effort": effort, "internet": internet})
+                      settings={"model": model, "effort": effort, "internet": internet},
+                      claude_turn=not openai and bool(new_sid))
         self._sse({"done": True, "threadId": tid, "sessionId": new_sid})
 
     def _run(self, ctx, message, session_id, model, effort, internet, stream_text=True):
@@ -1198,6 +1344,45 @@ class Handler(SimpleHTTPRequestHandler):
                 self._sse({"phase": None})
                 self._sse({"error": ev.get("message", "claude error")})
         return "".join(full), new_sid
+
+    def _run_codex(self, ctx, message, model, effort, internet):
+        """One OpenAI turn through `codex exec`, on the same SSE protocol as _run. Codex
+        reports whole items, not token deltas, so the answer arrives in one piece; its
+        progress notes ("I'll check the proceedings") become the phase pill meanwhile."""
+        final, notes = [], []
+        self._sse({"phase": "Thinking", "icon": "💭"})
+        for ev in run_codex(ctx.chatdir, message, model, effort=effort, internet=internet):
+            t = ev.get("type")
+            item = ev.get("item") or {}
+            it = item.get("type")
+            if t == "item.started" and it == "web_search":
+                self._sse({"phase": "Searching the web", "icon": "🌐"})
+            elif t == "item.completed" and it == "web_search":
+                act = item.get("action") or {}
+                q = act.get("query") or item.get("query") or ""
+                url = act.get("url") or (q if q.startswith("http") else "")
+                if url:
+                    self._sse({"phase": "Reading a web page: " + url.split("://")[-1][:46], "icon": "🌐"})
+                else:
+                    self._sse({"phase": "Searching the web" + (f": “{q[:48]}”" if q else ""), "icon": "🌐"})
+            elif t == "item.started" and it == "reasoning":
+                self._sse({"phase": "Thinking", "icon": "💭"})
+            elif t == "item.completed" and it == "agent_message":
+                txt = item.get("text") or ""
+                if item.get("phase") == "commentary":
+                    notes.append(txt)
+                    self._sse({"phase": txt[:80], "icon": "💭"})
+                else:
+                    final.append(txt)
+            elif t == "turn.failed" or t == "error" or t == "_error":
+                err = (ev.get("error") or {}).get("message") if t == "turn.failed" else ev.get("message")
+                self._sse({"phase": None})
+                self._sse({"error": err or "codex error"})
+        text = "\n\n".join(x for x in final if x) or "\n\n".join(notes)
+        self._sse({"phase": None})
+        if text:
+            self._sse({"delta": text})
+        return text
 
     def _define(self, ctx):
         try:

@@ -96,7 +96,8 @@ python "$SK/scripts/assemble.py" --build "$BUILD" \
 The post can gain a collapsible **sidebar chat** that answers questions about the
 paper, grounded in its full text and running locally through the reader's `claude`
 CLI — no API key, it uses your Claude Code login. It shows **live agent activity**
-(thinking · searching the web · reading), with model + effort pickers, an internet
+(thinking · searching the web · reading), with model + effort pickers (Claude, and
+OpenAI's models too if the ChatGPT app's Codex CLI is signed in), an internet
 toggle, multiple threads, LaTeX, and select-text → **Ask** / **Rewrite** with
 persistent highlights. The chat UI ships hidden in every post and only lights up when
 the companion server is running.

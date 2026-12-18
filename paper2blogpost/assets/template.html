@@ -1225,7 +1225,8 @@ xpop.addEventListener('mouseleave', hideX);
 <script>
 /* =========================================================================
    Chat sidebar — talks to the local companion server (scripts/chat-server.py).
-   The server bridges to your `claude` CLI and grounds answers in the paper.
+   The server bridges to your `claude` CLI (and, for OpenAI models, the Codex CLI) and
+   grounds answers in the paper.
    If the server isn't running (plain static / shared copy), this stays invisible.
    ========================================================================= */
 (function(){
@@ -1277,9 +1278,16 @@ xpop.addEventListener('mouseleave', hideX);
     fetch('__chat/models').then(r=>r.ok?r.json():null).then(d=>{
       const list=(d&&d.models)||[]; if(!list.length) return;
       modelSel.innerHTML='';
+      // Claude first; OpenAI models (through the Codex CLI and the reader's ChatGPT sign-in)
+      // in their own group, listed only when that CLI is installed and signed in.
+      const groups={anthropic:'Claude', openai:'OpenAI'}, made={};
       for(const m of list){
+        const prov=m.provider||'anthropic';
+        let parent=made[prov];
+        if(!parent){ parent=document.createElement('optgroup'); parent.label=groups[prov]||prov;
+          modelSel.appendChild(parent); made[prov]=parent; }
         const o=document.createElement('option');
-        o.value=m.value; o.textContent=m.label; o.title=m.id; modelSel.appendChild(o);
+        o.value=m.value; o.textContent=m.label; o.title=m.id; parent.appendChild(o);
       }
       if(![...modelSel.options].some(o=>o.value===cfg.model)) cfg.model='sonnet';
       modelSel.value=cfg.model;
