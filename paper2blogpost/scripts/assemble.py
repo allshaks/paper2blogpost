@@ -36,6 +36,7 @@ Usage:
 import argparse
 import json
 import re
+import secrets
 from pathlib import Path
 
 SEC_ID_RE = re.compile(r'<section[^>]*\bid="([^"]+)"', re.IGNORECASE)
@@ -172,8 +173,57 @@ def fill(template: str, repl: dict) -> str:
     return PLACEHOLDER_RE.sub(lambda m: repl.get(m.group(0), m.group(0)), template)
 
 
-def build_post(build: Path, template_path: Path, out: Path, mode: str = None):
-    template = template_path.read_text()
+def with_csp_nonce(template: str) -> str:
+    """Stamp a fresh random nonce on every <script> of the TEMPLATE, and into its CSP
+    (script-src 'nonce-…' 'strict-dynamic'). Must run BEFORE the article is filled in: the
+    template's own scripts get the nonce, while anything that ends up inside the article
+    (say a <script> a malicious PDF talked the build model into writing) doesn't, so the
+    browser won't run it. That keeps such a script away from the page's localStorage,
+    where a reader's Anthropic API key may live. A new nonce on every build or upgrade."""
+    nonce = secrets.token_urlsafe(18)
+    return re.sub(r"<script\b", f'<script nonce="{nonce}"', template).replace("{{CSP_NONCE}}", nonce)
+
+
+def article_scripts(content: str) -> int:
+    """How many things in the article the page CSP will block: <script>s, on…= handlers and
+    javascript: URLs."""
+    return len(re.findall(r"<script\b|\son[a-z]+\s*=|javascript:", content or "", re.I))
+
+
+def trust_article_scripts(page: str) -> str:
+    """--trust-article-scripts: give the article's own <script>s the page nonce too, for a
+    post whose hand-written scripts (animations, demos) you know and trust. That opts
+    the post out of the CSP's main protection, so it's per post, never the default."""
+    nonce = re.search(r"'nonce-([^']+)'", page).group(1)
+    return re.sub(r"<script\b(?![^>]*\bnonce=)", f'<script nonce="{nonce}"', page)
+
+
+def strip_nonces(content: str) -> str:
+    """Article <script>s never keep a nonce from an earlier build: it would be stale (blocked)."""
+    return re.sub(r'(<script\b[^>]*?)\s+nonce="[^"]*"', r"\1", content)
+
+
+def was_trusted(old_html: str, content: str) -> bool:
+    """Did the previous build trust this article's scripts? Yes if they carry that page's
+    own nonce. Nobody could have written that nonce into the article ahead of time (it's
+    random per build), so only --trust-article-scripts put it there. That way a later
+    plain --upgrade keeps a trusted post's animations working."""
+    m = re.search(r"'nonce-([A-Za-z0-9_-]+)'", old_html)
+    return bool(m) and f'nonce="{m.group(1)}"' in content
+
+
+def warn_blocked(content: str, trusted: bool):
+    n = article_scripts(content)
+    if n and not trusted:
+        print(f"  ⚠ the article has {n} script(s) / inline handler(s) / javascript: link(s). The "
+              "page CSP blocks them. If they're yours and you trust them, re-run with "
+              "--trust-article-scripts.")
+    elif n:
+        print(f"  trusted {n} article script(s): they run with the page nonce")
+
+
+def build_post(build: Path, template_path: Path, out: Path, mode: str = None, trust: bool = False):
+    template = with_csp_nonce(template_path.read_text())
     meta = json.loads((build / "meta.json").read_text())
     # 'full' (default) keeps all content; 'concise' emits a summary post. The mode
     # rides on a body class so the template styles both from one file (Summary badge,
@@ -211,7 +261,7 @@ def build_post(build: Path, template_path: Path, out: Path, mode: str = None):
     paper_id = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60] or "paper"
     paper_data = {"title": title, "id": paper_id}
 
-    content, nlinks = autolink_xrefs("\n".join(content_parts))   # wrap missed "Theorem N"/… mentions
+    content, nlinks = autolink_xrefs(strip_nonces("\n".join(content_parts)))   # wrap missed "Theorem N"/… mentions
     syms = load_symbols(build / "symbols.json")
 
     out_html = fill(template, {
@@ -227,6 +277,8 @@ def build_post(build: Path, template_path: Path, out: Path, mode: str = None):
         "{{PAPER_DATA}}": json.dumps(paper_data, ensure_ascii=False).replace("</", "<\\/"),
         "{{SYMBOLS_DATA}}": symbols_js(syms),
     })
+    if trust:
+        out_html = trust_article_scripts(out_html)
     out.parent.mkdir(parents=True, exist_ok=True)   # so --out can point anywhere (e.g. the central store)
     out.write_text(out_html)
 
@@ -247,12 +299,30 @@ def build_post(build: Path, template_path: Path, out: Path, mode: str = None):
           f"{len(referenced)} figures referenced, {nlinks} cross-ref links auto-added"
           f"{'; chat grounded' if grounded else '; no build/text/full.txt → chat ungrounded'}).")
     report_symbols(syms, content)
+    warn_blocked(content, trust)
 
 
 # --- upgrade: pull the filled content back out of an assembled post, re-stitch into
 #     the current template. Anchors on stable structural landmarks the skill always
 #     emits (the #toc <ul>, the .hero <h1>/.dek/.meta, the #references section, and the
 #     __REFS__/__PAPER__ data), so it survives across template versions. ---
+def grab_json(html: str, name: str, kind: type):
+    """The `window.<name> = …;` data line, as SAFE JS: the LAST such line (the template's
+    data script comes after the article, so text in the article that imitates the line
+    can't win), it must parse as JSON of the right kind, and it's re-serialized. That
+    matters because the line goes back into a script that carries the CSP nonce: copied
+    verbatim, an article sentence like `window.__REFS__ = {};evil();var a={};` would be
+    laundered into running code."""
+    for m in reversed(list(re.finditer(rf"window\.{name}\s*=\s*([\[{{].*[\]}}])\s*;", html))):
+        try:
+            val = json.loads(m.group(1).replace("<\\/", "</"))
+        except ValueError:
+            continue
+        if isinstance(val, kind):
+            return json.dumps(val, ensure_ascii=False).replace("</", "<\\/")
+    return None
+
+
 def extract_fields(html: str) -> dict:
     def grab(pattern, flags=re.DOTALL | re.IGNORECASE):
         m = re.search(pattern, html, flags)
@@ -271,15 +341,15 @@ def extract_fields(html: str) -> dict:
         "{{CONTENT}}":         grab(r'</header>(.*?)<section[^>]*id="references"'),
         "{{REFERENCES_LIST}}": grab(r'<section[^>]*id="references"[^>]*>.*?</h2>(.*?)</section>'),
         # these two are single-line JS assignments — match without DOTALL so `.` can't run past the line
-        "{{REFS_DATA}}":       grab(r'window\.__REFS__\s*=\s*(\{.*\})\s*;', re.IGNORECASE),
-        "{{PAPER_DATA}}":      grab(r'window\.__PAPER__\s*=\s*(\{.*\})\s*;', re.IGNORECASE),
+        "{{REFS_DATA}}":       grab_json(html, "__REFS__", dict),
+        "{{PAPER_DATA}}":      grab_json(html, "__PAPER__", dict),
         # optional (posts from before the glossary have none) — never None, so the
         # placeholder can't be left as a literal JS syntax error
-        "{{SYMBOLS_DATA}}":    grab(r'window\.__SYMS__\s*=\s*(\[.*\])\s*;', re.IGNORECASE) or "[]",
+        "{{SYMBOLS_DATA}}":    grab_json(html, "__SYMS__", list) or "[]",
     }
 
 
-def upgrade_post(target: str, template_path: Path):
+def upgrade_post(target: str, template_path: Path, trust: bool = False):
     p = Path(target)
     index = (p / "index.html") if p.is_dir() else p
     if not index.exists():
@@ -303,12 +373,20 @@ def upgrade_post(target: str, template_path: Path):
         syms = load_symbols(side)
         fields["{{SYMBOLS_DATA}}"] = symbols_js(syms)
 
+    if was_trusted(old, fields["{{CONTENT}}"]) and not trust:
+        trust = True
+        print("  (the article's scripts were trusted at the last build, so they stay trusted)")
+    fields["{{CONTENT}}"] = strip_nonces(fields["{{CONTENT}}"])
+
     # retro-fix missed internal links on the extracted article (idempotent — skips existing <a>)
     nlinks = 0
     if fields.get("{{CONTENT}}"):
         fields["{{CONTENT}}"], nlinks = autolink_xrefs(fields["{{CONTENT}}"])
 
-    new_html = fill(template_path.read_text(), {k: v for k, v in fields.items() if v is not None})
+    new_html = fill(with_csp_nonce(template_path.read_text()),
+                    {k: v for k, v in fields.items() if v is not None})
+    if trust:
+        new_html = trust_article_scripts(new_html)
     leftover = sorted(set(PLACEHOLDER_RE.findall(new_html)))
 
     backup = index.with_name(index.name + ".bak")
@@ -331,6 +409,7 @@ def upgrade_post(target: str, template_path: Path):
         n = fields["{{SYMBOLS_DATA}}"].count('"tex"')
         print(f"  symbol glossary: {n} entries carried over" if n else "  no symbol glossary (no build/symbols.json)")
     print(f"  backup of the old post: {backup}")
+    warn_blocked(fields["{{CONTENT}}"], trust)
     if leftover:
         print(f"  ⚠ the new template has placeholders the old post didn't provide: {', '.join(leftover)} "
               "(left unfilled — the extractor may need updating for a newer template).")
@@ -348,14 +427,19 @@ def main():
     ap.add_argument("--upgrade", metavar="POST",
                     help="re-skin an already-assembled post (its folder or index.html) to the current "
                          "template — no build/ dir needed. Backs up the old index.html to index.html.bak.")
+    ap.add_argument("--trust-article-scripts", action="store_true",
+                    help="let <script>s inside the article run (they get the page's CSP nonce). Only "
+                         "for a post whose own scripts you know and trust; by default the CSP "
+                         "blocks them, so a malicious PDF can't get code into the page.")
     args = ap.parse_args()
     template_path = Path(args.template) if args.template else default_template()
 
     if args.upgrade:
-        return upgrade_post(args.upgrade, template_path)
+        return upgrade_post(args.upgrade, template_path, trust=args.trust_article_scripts)
     if not args.build or not args.out:
         ap.error("assembly needs --build and --out (or use --upgrade to re-skin an existing post).")
-    build_post(Path(args.build), template_path, Path(args.out), mode=args.mode)
+    build_post(Path(args.build), template_path, Path(args.out), mode=args.mode,
+               trust=args.trust_article_scripts)
 
 
 if __name__ == "__main__":

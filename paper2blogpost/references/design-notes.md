@@ -19,8 +19,9 @@ rainbow.
   IntersectionObserver scroll-spy.
 - **Reading progress bar** along the top.
 - **Reference popups (lazy)**: hover to peek, click to pin. "What is it about?"
-  generates a colloquial summary on demand via Claude Haiku (reader's own API key,
-  stored in `localStorage`, set via the 🔑 Key control or an inline form), then
+  generates a colloquial summary on demand, through the chat server and the reader's
+  `claude` login when it's running (no key in the browser), else with the reader's own
+  API key (stored in `localStorage`, set via the 🔑 Key control or an inline form), then
   caches it. The Haiku call has the **`web_search` tool enabled** so it grounds the
   summary in a live lookup of the cited work instead of guessing from memory — this
   is what makes it accurate for obscure/recent citations rather than refusing. A

@@ -19,6 +19,14 @@ One file per section, in `build/sections/`, named so they sort in reading order:
 
 Use `<h3>` for subsections. Keep ids short, lowercase, hyphenated, and unique.
 
+**Static HTML only: no `<script>`, no `on…=` attributes, no `javascript:` links.** The
+post's Content-Security-Policy lets only the template's own scripts run, so anything
+like that in a section is silently blocked. (That's deliberate: it's what stops a
+malicious PDF from getting code into the page. See chat-mode.md, "Security".)
+Interactivity comes from the template, and from the chat's sandboxed widgets. (A post
+whose hand-written scripts the user knows and trusts can opt out with `assemble.py
+--trust-article-scripts`; assemble warns when an article has scripts the CSP will block.)
+
 ## Citations — always numbered, never dropped
 
 Every in-text citation becomes a clickable marker. **Always render it as a plain

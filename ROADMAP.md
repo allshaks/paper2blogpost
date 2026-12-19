@@ -4,6 +4,22 @@ Running log of what's shipped and what's queued, so requested features don't get
 
 ## Shipped
 
+- **Security pass** (2026-12-19):
+  - **The chat server only answers its own pages**: Host check (against DNS rebinding),
+    Origin / `Sec-Fetch-Site` on every `/__chat/` call, and JSON-only POSTs. Before, any
+    website could start chat runs on the reader's account, and a rebinding site could
+    read the whole chat history. A cross-origin page in Chromium deleted a highlight
+    through the old server; the new one refuses it.
+  - **Reference popups use the `claude` login** through the server, so no API key in the
+    browser; the key is only a fallback with no server.
+  - **A nonce CSP on every post** (stamped by `assemble.py` before the article goes in)
+    and on the menu, so only the template's scripts run. A planted script,
+    `javascript:` link and inline handler were blocked. Other files in the posts folder
+    are served sandboxed. `--upgrade` re-serializes its data lines so article text
+    can't be laundered into a nonced script. `--trust-article-scripts` opts a post's own
+    scripts in (the nonlinear walkthrough's animations).
+  - **The widget sandbox verified in Safari 26.6** (Trusted Types supported, no leaks;
+    the unprotected control page leaked there as in Chromium).
 - **Figures and interactive widgets in the chat** (2026-12-19): Claude and GPT can answer
   with a ` ```widget ` block (HTML/SVG/JS) that the chat draws in a sandboxed frame:
   scripts only, an opaque origin and a no-network CSP. A preloaded `P2B.plot` /

@@ -39,6 +39,16 @@ skip the live call. Use this rarely; the default is lazy.)
 
 ## How the live generation works (already built into the template)
 
+**Where the model call runs.** When the chat server is running (the normal case), the page
+sends the citation and its passage to `POST …/__chat/refsummary`, and the server runs the
+same prompt through the reader's own `claude` login (Sonnet, effort low, web search on for
+a summary, off for a "why it's here" note; see `REFPOP_*` in `chat-server.py`). **No API
+key in the browser.** Only when no server answers (a copy opened as a file, a static
+host) does the page fall back to the direct-from-browser call below, which needs the
+reader's Anthropic API key in `localStorage`. A key there is readable by any script on the
+page's origin, which is why the server path comes first and the page CSP exists (see
+chat-mode.md, "Security").
+
 The reader clicks "What is it about?". The page splits the popup into two parts that
 are cached **separately**, because they have different lifetimes:
 

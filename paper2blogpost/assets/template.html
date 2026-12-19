@@ -3,10 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- No frame on this page may load a URL. The chat's widget frames are srcdoc (exempt), and
-     a child frame's navigations are checked against THIS policy: without it, a widget could
-     send data out by navigating its own frame (location.href = 'https://…?data=…'). -->
-<meta http-equiv="Content-Security-Policy" content="frame-src 'none'">
+<!-- Content-Security-Policy. assemble.py stamps a fresh nonce on the template's own script
+     tags (and here) before the article goes in, so only those run: a script that ends up
+     inside the article never does, nor does a javascript: link. 'strict-dynamic' lets
+     those scripts load more (MathJax's parts). frame-src: no frame on this page may load a
+     URL. The chat's widget frames are srcdoc (exempt), and a child frame's navigations
+     are checked against THIS policy: without it, a widget could send data out by
+     navigating its own frame (location.href = 'https://…?data=…'). -->
+<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-{{CSP_NONCE}}' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-src 'none'">
 <title>{{TITLE}}</title>
 <!--
   paper2blogpost template. assemble.py fills the double-brace placeholders below
@@ -794,7 +798,27 @@ document.querySelectorAll('#references li[id^="ref-"]').forEach(li => {
   li.innerHTML = linkifyCitation(li.textContent, true, ref.title);
 });
 
+// Through the companion server when it's running: it uses the reader's own `claude` login,
+// so the browser needs no API key at all (a key in localStorage is readable by any script
+// that ever runs on this origin). null = no server here (a copy opened as a file, a static
+// host, or an older server), so the caller falls back to the key.
+async function viaServer(payload){
+  let res;
+  try { res = await fetch('__chat/refsummary', { method:'POST',
+    headers:{'content-type':'application/json'}, body: JSON.stringify(payload) }); }
+  catch { return null; }
+  if ([404, 405, 501].includes(res.status)) return null;
+  let j = null; try { j = await res.json(); } catch { return null; }
+  if (!res.ok) throw {message: (j && j.error) || `server error (${res.status})`};
+  return j;
+}
+
 async function generateSummary(ref){
+  const s = await viaServer({mode:'summary', title:PAPER.title, citation:ref.citation, context:ref.context||''});
+  if (s){
+    if (!s.summary) throw {message: 'No summary came back (the search may have stalled — try again).'};
+    return {summary:s.summary, relevance:s.relevance||''};
+  }
   const key = getKey();
   if (!key) throw {needKey:true};
   // A model alone often doesn't know a specific cited paper and (correctly) refuses
@@ -841,6 +865,9 @@ async function generateSummary(ref){
 // summarized (cited again elsewhere). No web search — the work is known; we only need to
 // read why *this* passage reaches for it. Cheap + fast next to the full summary call.
 async function generateRelevance(ref, summary){
+  const s = await viaServer({mode:'relevance', title:PAPER.title, citation:ref.citation,
+                             context:ref.context||'', summary:summary||''});
+  if (s) return (s.relevance||'').trim();
   const key = getKey();
   if (!key) throw {needKey:true};
   const prompt =
@@ -865,7 +892,7 @@ function bodyHtml(d){
 }
 function keyFormHtml(){
   return `<div class="rp-key">
-    <div class="rp-keyhint">Summaries are generated on demand by Claude Sonnet, which searches the web to get the facts right. Paste your Anthropic API key (kept only in this browser):</div>
+    <div class="rp-keyhint">Summaries are generated on demand by Claude Sonnet, which searches the web to get the facts right. No chat server is running here, so it needs your Anthropic API key (kept only in this browser). Or start the server (<code>chat-server.py --install</code>) and no key is needed:</div>
     <input type="password" class="rp-keyinput" placeholder="sk-ant-..." autocomplete="off">
     <button class="rp-btn rp-keysave" style="margin-top:8px">Save &amp; summarize</button>
   </div>`;
@@ -939,7 +966,6 @@ function renderPop(ref){
 
     // reference already summarized, cited again here → reuse the summary; the note is a bonus
     if (summary){
-      if (!getKey()){ reveal({summary, relevance:''}); return; }   // show the summary now; no key → skip the note
       body.classList.add('open'); btn.disabled = true;
       body.innerHTML = `<p class="rp-summary">${esc(summary)}</p>`
         + `<div class="rp-relevance"><span class="rp-spin"></span>Why it's here…</div>`;
@@ -951,8 +977,8 @@ function renderPop(ref){
       return;
     }
 
-    // first encounter with this reference → need a key, then the full grounded summary (web search)
-    if (!getKey()){ keyForm(); return; }
+    // first encounter with this reference → the full grounded summary (web search), through
+    // the chat server, or with the reader's key when there's no server (needKey → the form)
     body.classList.add('open'); btn.disabled = true;
     body.innerHTML = `<span class="rp-spin"></span>Asking Sonnet…`;
     try { const d = await generateSummary(ref); storeSummary(ref, d); reveal(d); }
@@ -960,7 +986,7 @@ function renderPop(ref){
       btn.disabled = false;
       if (err.needKey){ keyForm(); return; }
       body.innerHTML = `<div class="rp-note">Couldn't generate a summary: ${esc(err.message||'unknown error')}.
-        Check your key (🔑 Key) and try again.</div>`;
+        Try again in a moment.</div>`;
     }
   }
 
@@ -1459,6 +1485,10 @@ xpop.addEventListener('mouseleave', hideX);
      (fetch, images, fonts, scripts from anywhere). While a reply is still streaming, or the
      block isn't closed yet, a placeholder stands in; the frame is built once, at the end. */
   const WIDGET_SRC=new Map();
+  // A srcdoc frame inherits the page's CSP (script-src 'nonce-…'), so the model's scripts
+  // need the page's nonce to run in it. (Inside the sandbox that grants nothing: the frame
+  // still can't touch this page.) The .nonce property is readable only while this script runs.
+  const PAGE_NONCE=(document.currentScript&&document.currentScript.nonce)||'';
   const WIDGET_RE=/(?:^|\n)[ \t]*```(widget|svg)[ \t]*\n([\s\S]*?)(\n[ \t]*```[ \t]*(?=\n|$)|$)/g;
   function hashStr(x){ let h=5381; for(let i=0;i<x.length;i++) h=(h*33 ^ x.charCodeAt(i))>>>0; return h.toString(36)+x.length.toString(36); }
   function protectWidgets(s, out){
@@ -1556,7 +1586,8 @@ addEventListener('error',e=>{const d=document.createElement('div');d.className='
     // Strip <meta> and <base> from the model's markup: a refresh or base URL could steer
     // the frame; everything else is inert inside the sandbox + CSP.
     const body=src.replace(/<\s*\/?\s*(?:meta|base|html|head|body|!doctype)\b[^>]*>/gi,'')
-      .replace(/<(\/?)(i?frame|frameset|object|embed|portal|fencedframe)\b/gi,'<$1x-$2');   // inert unknown tags
+      .replace(/<(\/?)(i?frame|frameset|object|embed|portal|fencedframe)\b/gi,'<$1x-$2')   // inert unknown tags
+      .replace(/<(scr)(ipt)\b/gi,'<$1$2 nonce="'+PAGE_NONCE+'"');   // split so assemble.py's nonce stamping skips it
     const vars=themeVars(); let root=':root{'; for(const k in vars) if(vars[k]) root+=k+':'+vars[k]+';'; root+='}';
     const safe=x=>x.replace(/<\/script/gi,'<\\/script');
     return '<!doctype html><html><head><meta charset="utf-8">'

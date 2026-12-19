@@ -268,14 +268,81 @@ and so hides leaks). Each probe ran in the exact wrapper the page generates:
   didn't leak either.
 - A normal widget (the `P2B` plot plus `innerHTML`) still works.
 
-**Not verified: Safari / WebKit.** Layers 1–4 are standard. Trusted Types needs a
-recent Safari (without it, layer 5 is skipped and the nested-frame WebRTC route reopens).
-The `frame-src` behaviour for self-navigation should be re-measured there.
+**Safari 26.6** (2026-12-19, the reader's real Safari, same probe page): it supports Trusted
+Types, nothing reached the listener, and the normal widget worked. The unprotected control
+page leaked in Safari exactly as in Chromium (all four self-navigations plus WebRTC), so the
+protections are what stop it.
+
+The page's own policy is now `script-src 'nonce-…' 'strict-dynamic'` (see "Security"
+below). A srcdoc frame inherits it, so the widget wrapper's scripts are stamped with the
+nonce at build time, and `widgetDoc` gives the model's `<script>`s the page nonce at run
+time. Inside the sandbox the nonce grants nothing: the frame still can't reach the page.
+Inline `on…=` handlers are blocked, so `WIDGET_GUIDE` tells models to use
+`addEventListener`.
 
 **What a widget can still do**: it can show the reader anything, including misleading
 content, a fake "sign in" box, or a wrong plot. It runs in a box under the reply, never
 over the page, and it can't send anything anywhere. It can also use CPU (a busy loop),
 which freezes only that frame in most browsers.
+
+## Security
+
+What is protected, against whom:
+
+- **The server only answers its own pages** (`_guard` in `chat-server.py`). It binds
+  127.0.0.1, but a browser sends it requests from any site the reader visits, so:
+  - **Host** must be `127.0.0.1` / `localhost` / `[::1]` on our port. That defeats DNS
+    rebinding, which would otherwise let a site read every reply, the chat history
+    included.
+  - **`/__chat/` calls** need our Origin (when sent) and `Sec-Fetch-Site: same-origin`
+    (when sent). A GET counts too: `summary/<id>` starts a model run, and an `<img>` on
+    any site can fire a GET.
+  - **POSTs must be `application/json`**, which a cross-site page can't send without a
+    CORS preflight that the server never approves.
+  - **Plain pages** (posts, the menu) stay open to cross-site *navigation*, so links
+    from elsewhere still work.
+  - Measured: a page on another origin, in headless Chromium, deleted a highlight through
+    the old server; the new one refuses it. curl probes of every case answer 403, while
+    the app's own calls still pass.
+- **No API key in the browser when the server runs**: reference popups go through
+  `…/__chat/refsummary` and the reader's `claude` login (see reference-popups.md).
+- **Only the template's scripts run on a post** (a CSP meta in the template).
+  - `assemble.py`'s `with_csp_nonce` stamps a fresh random nonce on the template's
+    `<script>` tags *before* the article is filled in. A `<script>`, `javascript:` link
+    or `on…=` handler that ends up in the article (say a malicious PDF talked the build
+    model into writing one) never runs, so it can't read a key in `localStorage`.
+  - `'strict-dynamic'` lets those scripts load more (MathJax's parts from jsDelivr).
+  - The same policy blocks `javascript:` URLs, which a model's chat reply could otherwise
+    smuggle in through MathJax's `\href`.
+  - Measured: a planted script, `javascript:` link and `onerror` handler were all blocked,
+    while MathJax, symbol cards, chat and widgets worked.
+  - **Opt-out per post**: `--trust-article-scripts` (build or upgrade) gives the article's
+    own `<script>`s the nonce, for a post whose hand-written scripts the user trusts. The
+    nonlinear-representation-dilemma walkthrough needs it for its proof animations.
+    Without the flag, assemble warns and counts what the CSP will block. Trust carries
+    over to later upgrades: an article script that carries the old page's own nonce was
+    trusted at that build, since nobody could have known that nonce in advance. Old
+    nonces are always stripped from the article before re-stamping.
+  - **`--upgrade` never copies text into a nonced script.** The data lines
+    (`window.__REFS__ = …;` and the others) are taken from the *last* match, must parse
+    as JSON of the right kind, and are re-serialized (`grab_json`). Copied verbatim, an
+    article sentence like `window.__REFS__ = {};evil();var a={};` was laundered into the
+    nonced data script; this was measured, then fixed.
+  - **Every other file in the posts folder is served `sandbox`ed** (a response header
+    from the server): `build/sections/*.html`, figure SVGs, folder listings. Only a
+    post's own `index.html` carries the page CSP, and these files share its origin, so an
+    article link to a planted section or SVG would otherwise run its script with the
+    post's localStorage. Measured: both were blocked, and the post's figures still load.
+  - **Never write a `<script>` into the template as text that isn't meant to run.**
+    `with_csp_nonce` stamps every `<script` it finds. Split such strings (`'<scr'+'ipt'`).
+  - The menu at `/` gets the same policy as a header, with a fresh nonce per response.
+- **Widgets**: five layers, measured in Chromium and Safari (above).
+- **The chat models** have no shell or file tools: `claude -p --tools ""` (or only
+  WebSearch/WebFetch with 🌐), and Codex runs read-only and ephemeral with everything but
+  web search off.
+- **Left as is, by choice**: with 🌐 on, a prompt-injected model could put the
+  conversation into a fetch URL or search query. That needs the web toggle, which is off by
+  default, and the chats are about public papers.
 
 ## Roadmap (not yet built)
 
