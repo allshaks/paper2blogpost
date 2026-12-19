@@ -112,7 +112,7 @@ landing page, pick one, chat. Setup spends **no tokens**; only actually chatting
 ```bash
 # one-time: auto-start the server at login (macOS), then browse your posts
 python ~/.claude/skills/paper2blogpost/scripts/chat-server.py --install
-open http://127.0.0.1:8877/         # landing page lists every post; click one → "💬 Ask Claude"
+open http://127.0.0.1:8877/         # landing page lists every post; click one → "💬 Ask AI"
 ```
 
 > Prefer not to install anything? Run it in the foreground instead:

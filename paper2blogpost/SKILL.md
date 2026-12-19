@@ -291,7 +291,7 @@ setup is installing the server *once, ever*:
 ```bash
 # one-time setup — auto-starts at login, serves every post under the root:
 python scripts/chat-server.py --install [--model haiku]
-# then open http://127.0.0.1:8877/ , pick the post, click "💬 Ask Claude"
+# then open http://127.0.0.1:8877/ , pick the post, click "💬 Ask AI"
 ```
 
 (For a quick one-off you can still point the server straight at a single post:

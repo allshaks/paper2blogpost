@@ -605,7 +605,7 @@ mjx-container [class*="msym-"]{cursor:help}
 <div id="symtip" role="tooltip"></div>
 
 <!-- Chat (revealed only when the local companion server is running) -->
-<button id="chat-launch" title="Chat about this paper">💬 Ask&nbsp;Claude</button>
+<button id="chat-launch" title="Chat about this paper">💬 Ask&nbsp;AI</button>
 <div id="sel-bubble"><button data-act="ask">Ask</button><button data-act="rewrite">Rewrite for clarity</button><button data-act="define">Define</button></div>
 <aside id="chat" aria-label="Chat about this paper">
   <div id="chat-grip" title="Drag to resize"></div>
@@ -1325,22 +1325,45 @@ xpop.addEventListener('mouseleave', hideX);
           modelSel.appendChild(parent); made[prov]=parent; }
         const o=document.createElement('option');
         o.value=m.value; o.textContent=m.label; o.title=m.id; parent.appendChild(o);
+        MODEL_INFO[m.value]={provider:prov, efforts:m.efforts, def:m.defaultEffort, notes:m.effortNotes||{}};
       }
       if(![...modelSel.options].some(o=>o.value===cfg.model)) cfg.model='sonnet';
       modelSel.value=cfg.model;
       const sel=list.find(m=>m.value===cfg.model); modelSel.title=sel? 'Model: '+sel.id : 'Model';
+      syncEffort();
     }).catch(()=>{});
+  }
+
+  // The effort menu follows the model: Claude and OpenAI models take different levels (and
+  // Haiku 4.5 takes none), so it's rebuilt from what the server says THIS model accepts.
+  // One remembered choice per provider; a level the model lacks falls back to its default.
+  const MODEL_INFO={};
+  function syncEffort(){
+    const info=MODEL_INFO[cfg.model];
+    if(!info || !Array.isArray(info.efforts)) return;        // old server: keep the static menu
+    effortSel.innerHTML='';
+    for(const e of info.efforts){ const o=document.createElement('option'); o.value=o.textContent=e;
+      if(info.notes[e]) o.title=info.notes[e]; effortSel.appendChild(o); }
+    effortSel.disabled=!info.efforts.length;
+    effortSel.style.display=info.efforts.length?'':'none';
+    const want=cfg.efforts[info.provider];
+    cfg.effort = info.efforts.includes(want) ? want : (info.def || info.efforts[0] || null);
+    if(cfg.effort) effortSel.value=cfg.effort;
+    effortSel.title = info.provider==='openai' ? 'Reasoning effort (OpenAI levels)' : 'Reasoning effort';
   }
 
   // ---- settings (model / effort / internet), remembered ----
   const CFG='p2b-chat-cfg';
   let cfg={model:'sonnet', effort:'medium', internet:false};
   try{ Object.assign(cfg, JSON.parse(localStorage.getItem(CFG)||'{}')); }catch{}
+  // per-provider effort memory (older saved settings had one shared `effort`)
+  if(!cfg.efforts) cfg.efforts={[String(cfg.model).startsWith('openai:')?'openai':'anthropic']: cfg.effort};
   const saveCfg=()=>localStorage.setItem(CFG, JSON.stringify(cfg));
   modelSel.value=cfg.model; effortSel.value=cfg.effort; netBtn.classList.toggle('on', !!cfg.internet);
-  modelSel.onchange =()=>{ cfg.model=modelSel.value; saveCfg();
+  modelSel.onchange =()=>{ cfg.model=modelSel.value; syncEffort(); saveCfg();
     const o=modelSel.selectedOptions[0]; modelSel.title=o&&o.title? 'Model: '+o.title : 'Model'; };
-  effortSel.onchange=()=>{ cfg.effort=effortSel.value; saveCfg(); };
+  effortSel.onchange=()=>{ cfg.effort=effortSel.value;
+    const info=MODEL_INFO[cfg.model]; if(info) cfg.efforts[info.provider]=cfg.effort; saveCfg(); };
   netBtn.onclick=()=>{ cfg.internet=!cfg.internet; netBtn.classList.toggle('on',cfg.internet); saveCfg(); };
 
   // ---- width: drag-to-resize + squeeze the page (remembered) ----

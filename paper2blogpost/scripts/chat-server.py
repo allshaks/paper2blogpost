@@ -865,10 +865,17 @@ def openai_models():
             best[fam.group(1)] = m
     out = []
     for m in sorted(best.values(), key=lambda m: m.get("priority", 99)):
-        efforts = [e.get("effort") for e in m.get("supported_reasoning_levels") or []]
+        # every level this model lists, e.g. GPT-6.3-Astra adds "ultra" and "persistent" above
+        # max; the CLI's own one-line descriptions become the menu's tooltips
+        levels = [e for e in m.get("supported_reasoning_levels") or [] if e.get("effort")]
+        efforts = [e["effort"] for e in levels]
+        default = m.get("default_reasoning_level")
         _models["openai"][m["slug"]] = {"efforts": efforts}
         out.append({"value": CODEX_PREFIX + m["slug"], "id": m["slug"],
-                    "label": m.get("display_name") or m["slug"], "provider": "openai"})
+                    "label": m.get("display_name") or m["slug"], "provider": "openai",
+                    "efforts": efforts,
+                    "effortNotes": {e["effort"]: e.get("description", "") for e in levels},
+                    "defaultEffort": default if default in efforts else (efforts or [None])[0]})
     return out
 
 
@@ -950,13 +957,21 @@ def available_models(max_age=3600):
             t.start()
         for t in threads:
             t.join()
-        lst = [{"value": a, "id": found[a], "label": model_label(found[a]), "provider": "anthropic"}
+        lst = [{"value": a, "id": found[a], "label": model_label(found[a]), "provider": "anthropic",
+                "efforts": [] if _old_haiku(found[a]) else CLAUDE_EFFORTS, "defaultEffort": "medium"}
                for a in MODEL_ALIASES if found.get(a)]
         if lst:
             lst += openai_models()
         if lst:                                   # keep the last good list if the CLI hiccups
             _models.update(at=time.time(), list=lst, by_alias={x["value"]: x["id"] for x in lst})
         return _models["list"]
+
+
+CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]   # what `claude --effort` takes
+
+
+def _old_haiku(mid):
+    return bool(re.search(r"haiku-[34]\b|haiku-[34]-|^haiku$", (mid or "").lower()))
 
 
 def rejects_effort(model):
@@ -966,7 +981,7 @@ def rejects_effort(model):
     if mid == "haiku":                            # alias not resolved yet: resolve now
         available_models()
         mid = (_models["by_alias"].get("haiku") or "haiku").lower()
-    return bool(re.search(r"haiku-[34]\b|haiku-[34]-|^haiku$", mid))
+    return _old_haiku(mid)
 
 
 # One persistent server can serve MANY posts. Each post folder gets its own Ctx

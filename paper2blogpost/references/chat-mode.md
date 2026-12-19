@@ -34,7 +34,7 @@ to the post; a plain or shared copy stays a clean static read.
 - **Front-end**: the template's `#chat` sidebar pings `__chat/ping` — a **relative**
   URL, so it resolves to `/<post>/__chat/ping` wherever the post is mounted (and to a
   dead URL under `file://`, leaving plain copies static). If the server answers, the
-  "💬 Ask Claude" launcher appears. Messages stream back token by token over SSE.
+  "💬 Ask AI" launcher appears. Messages stream back token by token over SSE.
 
 The server quiets the user's global Claude Code environment selectively — it loads
 **no MCP servers** (`--strict-mcp-config --mcp-config '{"mcpServers":{}}'`) and
@@ -90,6 +90,13 @@ command from a `systemd --user` service or a login script instead.
   is cached for an hour, so a `claude update` shows up without a restart; the static
   options are the offline fallback. Effort is dropped only for models that reject it
   (Haiku 4.5 and older, judged from the resolved id in `rejects_effort`).
+- **The effort menu follows the model.** Each `…/__chat/models` entry carries its own
+  `efforts` and `defaultEffort`: low…max for Claude (none for Haiku 4.5, where the menu
+  hides), and for OpenAI whatever the Codex models cache lists, e.g. GPT-6.3-Astra adds
+  `ultra` and `persistent` above max, with the CLI's descriptions as tooltips
+  (`effortNotes`). The page remembers one choice per provider, and falls back to the
+  model's default when a model lacks it. Both extra levels were tried in the chat run
+  (read-only, `--no-subagents`), and both answer.
 - **OpenAI models in the picker** (own "OpenAI" group, under the Claude ones). They run
   through the **Codex CLI** with the reader's own **ChatGPT sign-in**: no API key, the
   same deal as `claude login`. The server finds the CLI on `PATH` or inside the ChatGPT
